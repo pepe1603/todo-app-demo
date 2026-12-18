@@ -4,7 +4,11 @@ import com.technopartner.todo_app.dto.*;
 import com.technopartner.todo_app.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import java.time.Duration;
+
 import org.springframework.http.ResponseEntity;
+import com.technopartner.todo_app.security.RateLimiter;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -13,9 +17,11 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
     
     private final AuthService authService;
+    private final RateLimiter rateLimiter;
     
     @PostMapping("/register")
-    public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request, HttpServletRequest http) {
+        rateLimiter.hit("register:" + http.getRemoteAddr(), 5, Duration.ofHours(1));
         return ResponseEntity.ok(authService.register(request));
     }
     
@@ -31,8 +37,13 @@ public class AuthController {
     }
     
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.ok(authService.login(request));
+    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
+        // IP + email: frena la fuerza bruta sin que un atacante bloquee a otros usuarios desde otra IP.
+        String key = "login:" + http.getRemoteAddr() + ":" + request.getEmail().toLowerCase();
+        rateLimiter.hit(key, 5, Duration.ofMinutes(15));
+        AuthResponse response = authService.login(request);
+        rateLimiter.reset(key);
+        return ResponseEntity.ok(response);
     }
     
 @PostMapping("/forgot-password")

@@ -42,6 +42,9 @@ spring:
 
 server:
   port: ${PORT:9090}
+  # Detrás de Caddy: getRemoteAddr() devuelve la IP real del cliente (X-Forwarded-For).
+  # Seguro porque la API no se publica al exterior, solo Caddy llega a ella.
+  forward-headers-strategy: framework
 
 app:
   jwt:
