@@ -1,0 +1,5 @@
+# Caddy obtiene y renueva el certificado TLS (Let's Encrypt) solo, si el DNS
+# de api.pepe1603-dev.com apunta a la IP del VPS y los puertos 80/443 estan abiertos.
+api.pepe1603-dev.com {
+    reverse_proxy api:9090
+}
