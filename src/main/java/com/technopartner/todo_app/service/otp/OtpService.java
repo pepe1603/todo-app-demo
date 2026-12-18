@@ -35,6 +35,8 @@ public class OtpService {
         String otpKey = OTP_KEY_PREFIX + email;
         
         redisTemplate.opsForValue().set(otpKey, otp, expirationMinutes, TimeUnit.MINUTES);
+        // Un código nuevo empieza con el contador de intentos en cero.
+        redisTemplate.delete(ATTEMPTS_KEY_PREFIX + email);
         
         log.info("OTP generado para {} - expira en {} minutos", email, expirationMinutes);
         
@@ -52,6 +54,13 @@ public class OtpService {
             return false;
         }
         
+        // Sin este bloqueo se podrían probar los 1.000.000 de códigos mientras el OTP siga vivo.
+        if (getAttempts(email, attemptsKey) >= maxAttempts) {
+            redisTemplate.delete(otpKey);
+            log.warn("OTP invalidado por exceso de intentos para {}", email);
+            return false;
+        }
+        
         if (storedOtp.equals(otp)) {
             redisTemplate.delete(otpKey);
             redisTemplate.delete(attemptsKey);
@@ -61,6 +70,10 @@ public class OtpService {
         
         incrementAttempts(email, attemptsKey);
         log.warn("OTP inválido para {}, intentos: {}", email, getAttempts(email, attemptsKey));
+        if (getAttempts(email, attemptsKey) >= maxAttempts) {
+            redisTemplate.delete(otpKey);
+            log.warn("OTP invalidado por exceso de intentos para {}", email);
+        }
         
         return false;
     }
