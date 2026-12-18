@@ -10,9 +10,7 @@ import com.technopartner.todo_app.service.otp.OtpService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,7 +28,6 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
-    private final AuthenticationManager authenticationManager;
     private final OtpService otpService;
     private final OtpEmailService otpEmailService;
     private final RedisTemplate<String, String> redisTemplate;
@@ -48,86 +45,96 @@ public class AuthService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     
+    private static final String REGISTER_MESSAGE =
+            "Si el email es válido, recibirás un código de verificación para activar tu cuenta.";
+    private static final String OTP_FAIL_MESSAGE = "Código inválido o expirado";
+
+    // Hash de relleno: comprobarlo cuando el usuario no existe iguala el tiempo de respuesta.
+    private String dummyHash;
+
     @Transactional
     public RegisterResponse register(RegisterRequest request) {
-        if (userRepository.existsByEmail(request.getEmail())) {
-            throw ApiException.badRequest("El email ya está registrado");
+        User existing = userRepository.findByEmail(request.getEmail()).orElse(null);
+
+        // Misma respuesta exista o no el email, para no revelar quién está registrado.
+        if (existing != null) {
+            if (!existing.isVerified() && otpService.canRequestOtp(existing.getEmail())) {
+                otpEmailService.sendOtpEmail(existing.getEmail(), otpService.generateOtp(existing.getEmail()));
+            }
+            return new RegisterResponse(REGISTER_MESSAGE, null, request.getEmail());
         }
-        
+
         User user = new User();
         user.setFullName(request.getFullName());
         user.setEmail(request.getEmail());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setVerified(false);
-        
+
         userRepository.save(user);
-        
+
         String otp = otpService.generateOtp(user.getEmail());
         otpEmailService.sendOtpEmail(user.getEmail(), otp);
-        
-        return new RegisterResponse(
-                "Usuario creado. Por favor verifica tu cuenta con el código enviado a tu email.",
-                user.getId(),
-                user.getEmail()
-        );
+
+        return new RegisterResponse(REGISTER_MESSAGE, user.getId(), user.getEmail());
     }
-    
+
     @Transactional
     public AuthResponse verifyOtp(VerifyOtpRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> ApiException.notFound("Usuario no encontrado"));
-        
-        if (user.isVerified()) {
-            throw ApiException.badRequest("La cuenta ya está verificada");
+        User user = userRepository.findByEmail(request.getEmail()).orElse(null);
+
+        // Usuario inexistente, ya verificado u OTP incorrecto: mismo error.
+        if (user == null || user.isVerified() || !otpService.validateOtp(request.getEmail(), request.getOtp())) {
+            throw ApiException.badRequest(OTP_FAIL_MESSAGE);
         }
-        
-        if (!otpService.validateOtp(request.getEmail(), request.getOtp())) {
-            int remaining = otpService.getRemainingAttempts(request.getEmail());
-            throw ApiException.badRequest("Código inválido. Intentos restantes: " + remaining);
-        }
-        
+
         user.setVerified(true);
         user.setVerifiedAt(LocalDateTime.now());
         userRepository.save(user);
-        
+
         String token = jwtUtils.generateToken(user.getEmail());
-        
+
         return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getFullName());
     }
-    
+
     public AuthResponse login(LoginRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new BadCredentialsException("Credenciales inválidas"));
-        
+        User user = userRepository.findByEmail(request.getEmail()).orElse(null);
+
+        // La contraseña se comprueba SIEMPRE y primero: email desconocido y contraseña errónea
+        // dan el mismo error y tardan lo mismo.
+        String hash = user != null ? user.getPassword() : dummyHash();
+        boolean passwordOk = passwordEncoder.matches(request.getPassword(), hash);
+        if (user == null || !passwordOk) {
+            throw new BadCredentialsException("Credenciales inválidas");
+        }
+
+        // Solo quien conoce la contraseña llega aquí, así que este aviso no filtra información a terceros.
         if (!user.isVerified()) {
             throw ApiException.unauthorized("Por favor verifica tu cuenta primero. Solicita un nuevo código OTP.");
         }
-        
-        authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.getEmail(), request.getPassword())
-        );
-        
+
         String token = jwtUtils.generateToken(user.getEmail());
-        
+
         return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getFullName());
     }
-    
+
     public void resendOtp(String email) {
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> ApiException.notFound("Usuario no encontrado"));
-        
-        if (user.isVerified()) {
-            throw ApiException.badRequest("La cuenta ya está verificada");
+        User user = userRepository.findByEmail(email).orElse(null);
+
+        // Sin error si el email no existe, ya está verificado o ya hay un código vivo: no se revela nada.
+        if (user == null || user.isVerified() || !otpService.canRequestOtp(email)) {
+            return;
         }
-        
-        if (!otpService.canRequestOtp(email)) {
-            throw ApiException.badRequest("Ya solicitaste un código. Espera un momento e intenta de nuevo.");
-        }
-        
-        String otp = otpService.generateOtp(email);
-        otpEmailService.sendOtpEmail(email, otp);
+
+        otpEmailService.sendOtpEmail(email, otpService.generateOtp(email));
     }
-    
+
+    private String dummyHash() {
+        if (dummyHash == null) {
+            dummyHash = passwordEncoder.encode("relleno-para-igualar-tiempos");
+        }
+        return dummyHash;
+    }
+
     public PasswordResetResponse requestPasswordReset(String email) {
         String genericMessage = "Si el email está registrado y verificado, recibirás un código de recuperación";
         User user = userRepository.findByEmail(email).orElse(null);

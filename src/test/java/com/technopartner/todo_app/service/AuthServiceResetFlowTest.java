@@ -40,7 +40,7 @@ class AuthServiceResetFlowTest {
         RedisTemplate<String, String> redis = mock(RedisTemplate.class);
         ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
-        service = new AuthService(userRepository, passwordEncoder, null, null, null,
+        service = new AuthService(userRepository, passwordEncoder, null, null,
                 mock(OtpEmailService.class), redis);
     }
 
