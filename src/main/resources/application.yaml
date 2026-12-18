@@ -2,9 +2,9 @@ spring:
   application:
     name: todo-app
   config:
-    import: optional:file:./.env[.properties]
+    import: optional:file:./.env[.properties],optional:file:../.env[.properties]
   datasource:
-    url: ${URL_DATABASE_POSTGRESQL:jdbc:postgresql://localhost:5432/todoapp}
+    url: ${URL_DATABASE_POSTGRESQL:jdbc:postgresql://localhost:5432/todolist}
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD:postgres}
     driver-class-name: org.postgresql.Driver
