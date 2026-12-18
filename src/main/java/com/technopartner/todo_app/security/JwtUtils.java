@@ -27,6 +27,7 @@ public class JwtUtils {
     
     public String generateToken(String email) {
         return Jwts.builder()
+                .id(java.util.UUID.randomUUID().toString()) // jti: permite revocar este token concreto
                 .subject(email)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + jwtExpiration))
@@ -34,6 +35,11 @@ public class JwtUtils {
                 .compact();
     }
     
+    /** Verifica firma y caducidad y devuelve los claims; lanza JwtException si el token no es válido. */
+    public io.jsonwebtoken.Claims parse(String token) {
+        return Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(token).getPayload();
+    }
+
     public String getEmailFromToken(String token) {
         return Jwts.parser()
                 .verifyWith(getSigningKey())

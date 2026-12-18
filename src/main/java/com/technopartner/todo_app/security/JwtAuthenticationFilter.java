@@ -23,10 +23,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     
     private final JwtUtils jwtUtils;
     private final UserRepository userRepository;
+    private final TokenRevocationService tokenRevocationService;
     
-    public JwtAuthenticationFilter(JwtUtils jwtUtils, UserRepository userRepository) {
+    public JwtAuthenticationFilter(JwtUtils jwtUtils, UserRepository userRepository,
+            TokenRevocationService tokenRevocationService) {
         this.jwtUtils = jwtUtils;
         this.userRepository = userRepository;
+        this.tokenRevocationService = tokenRevocationService;
     }
     
     @Override
@@ -43,20 +46,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         final String token = authHeader.substring(7);
         
         try {
-            String userEmail = jwtUtils.getEmailFromToken(token);
-            
-            if (userEmail != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+            io.jsonwebtoken.Claims claims = jwtUtils.parse(token);
+            String userEmail = claims.getSubject();
+
+            if (userEmail != null && SecurityContextHolder.getContext().getAuthentication() == null
+                    && !tokenRevocationService.isRevoked(claims)) {
                 User user = userRepository.findByEmail(userEmail)
                         .orElseThrow(() -> new UsernameNotFoundException("Usuario no encontrado"));
-                
-                UserDetails userDetails = user;
-                
-                if (jwtUtils.validateToken(token)) {
-                    UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
-                            userDetails, null, userDetails.getAuthorities());
-                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(authToken);
-                }
+
+                UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
+                        user, null, user.getAuthorities());
+                authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authToken);
             }
         } catch (io.jsonwebtoken.JwtException | IllegalArgumentException e) {
             // Token mal formado, firmado con otra clave o caducado: es normal, no se registra el token.

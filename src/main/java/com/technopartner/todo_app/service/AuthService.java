@@ -5,6 +5,7 @@ import com.technopartner.todo_app.entity.User;
 import com.technopartner.todo_app.exception.ApiException;
 import com.technopartner.todo_app.repository.UserRepository;
 import com.technopartner.todo_app.security.JwtUtils;
+import com.technopartner.todo_app.security.TokenRevocationService;
 import com.technopartner.todo_app.service.otp.OtpEmailService;
 import com.technopartner.todo_app.service.otp.OtpService;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,7 @@ public class AuthService {
     private final OtpService otpService;
     private final OtpEmailService otpEmailService;
     private final RedisTemplate<String, String> redisTemplate;
+    private final TokenRevocationService tokenRevocationService;
     
     // Claves Redis del flujo de recuperación (todas con TTL):
     //   reset:code:{CODIGO}   -> email   (código enviado por correo, 15 min)
@@ -188,6 +190,7 @@ public class AuthService {
         user.setPassword(passwordEncoder.encode(newPassword));
         userRepository.save(user);
         redisTemplate.delete(RESET_RATE_PREFIX + email);
+        tokenRevocationService.revokeAllFor(email); // los JWT anteriores (posiblemente robados) dejan de valer
 
         log.info("Contraseña reestablecida para usuario id={}", user.getId());
         return new PasswordResetResponse("Contraseña actualizada correctamente", true);

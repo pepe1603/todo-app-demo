@@ -7,7 +7,11 @@ import lombok.RequiredArgsConstructor;
 import java.time.Duration;
 
 import org.springframework.http.ResponseEntity;
+import com.technopartner.todo_app.security.JwtUtils;
 import com.technopartner.todo_app.security.RateLimiter;
+import com.technopartner.todo_app.security.TokenRevocationService;
+import io.jsonwebtoken.JwtException;
+import org.springframework.web.bind.annotation.RequestHeader;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,6 +22,8 @@ public class AuthController {
     
     private final AuthService authService;
     private final RateLimiter rateLimiter;
+    private final JwtUtils jwtUtils;
+    private final TokenRevocationService tokenRevocationService;
     
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request, HttpServletRequest http) {
@@ -30,6 +36,19 @@ public class AuthController {
         return ResponseEntity.ok(authService.verifyOtp(request));
     }
     
+    /** Cierra la sesión: el JWT enviado deja de valer. Siempre 204, sea o no válido el token. */
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            try {
+                tokenRevocationService.revoke(jwtUtils.parse(authHeader.substring(7)));
+            } catch (JwtException | IllegalArgumentException ignored) {
+                // token inválido o caducado: no hay nada que revocar
+            }
+        }
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/resend-otp")
     public ResponseEntity<String> resendOtp(@Valid @RequestBody EmailRequest email) {
         authService.resendOtp(email.getEmail());

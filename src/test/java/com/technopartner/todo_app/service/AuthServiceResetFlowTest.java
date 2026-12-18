@@ -41,7 +41,7 @@ class AuthServiceResetFlowTest {
         ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
         service = new AuthService(userRepository, passwordEncoder, null, null,
-                mock(OtpEmailService.class), redis);
+                mock(OtpEmailService.class), redis, mock(com.technopartner.todo_app.security.TokenRevocationService.class));
     }
 
     @Test

@@ -46,7 +46,7 @@ class AuthServiceEnumerationTest {
         encoder = mock(PasswordEncoder.class);
         otp = mock(OtpService.class);
         mail = mock(OtpEmailService.class);
-        service = new AuthService(users, encoder, mock(JwtUtils.class), otp, mail, mock(RedisTemplate.class));
+        service = new AuthService(users, encoder, mock(JwtUtils.class), otp, mail, mock(RedisTemplate.class), mock(com.technopartner.todo_app.security.TokenRevocationService.class));
         when(encoder.encode(anyString())).thenReturn("HASH");
     }
 
