@@ -25,7 +25,7 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
       ssl:
-        enabled: ${REDIS_SSL_ENABLED:true} # Por defecto true para Upstash
+        enabled: ${REDIS_SSL_ENABLED:true}
   mail:
     host: ${MAIL_HOST:smtp.resend.com}
     port: ${MAIL_PORT:587}

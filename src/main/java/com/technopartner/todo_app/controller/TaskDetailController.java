@@ -49,8 +49,4 @@ public class TaskDetailController {
         return ResponseEntity.ok(taskDetailRepository.findOverdueByUserId(userId));
     }
     
-    @GetMapping("/all")
-    public ResponseEntity<List<TaskDetailView>> getAllTaskDetailsAdmin() {
-        return ResponseEntity.ok(taskDetailRepository.findAll());
-    }
 }
