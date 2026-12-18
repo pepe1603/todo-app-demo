@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.util.UUID;
 import java.time.LocalDateTime;
 import java.util.concurrent.TimeUnit;
 
@@ -34,13 +35,17 @@ public class AuthService {
     private final OtpEmailService otpEmailService;
     private final RedisTemplate<String, String> redisTemplate;
     
-    private static final String RESET_TOKEN_PREFIX = "reset:";
-    private static final String RESET_ATTEMPTS_PREFIX = "reset:attempts:";
+    // Claves Redis del flujo de recuperación (todas con TTL):
+    //   reset:code:{CODIGO}   -> email   (código enviado por correo, 15 min)
+    //   reset:token:{UUID}    -> email   (resetToken de un solo uso, 10 min)
+    //   reset:rate:{email}    -> "1"     (limita pedir códigos seguidos, 15 min)
+    private static final String RESET_CODE_PREFIX = "reset:code:";
+    private static final String RESET_TOKEN_PREFIX = "reset:token:";
     private static final String RESET_RATE_PREFIX = "reset:rate:";
-    private static final int RESET_TOKEN_LENGTH = 8;
-    private static final int RESET_TOKEN_EXPIRATION_MINUTES = 15;
-    private static final int RESET_MAX_ATTEMPTS = 3;
-    
+    private static final int RESET_CODE_LENGTH = 8;
+    private static final int RESET_CODE_EXPIRATION_MINUTES = 15;
+    private static final int RESET_TOKEN_EXPIRATION_MINUTES = 10;
+
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     
     @Transactional
@@ -124,133 +129,46 @@ public class AuthService {
     }
     
     public PasswordResetResponse requestPasswordReset(String email) {
-        boolean emailExists = userRepository.findByEmail(email).isPresent();
-        
-        if (!emailExists) {
-            log.warn("Solicitud de recuperación para email no registrado: {}", email);
-            return new PasswordResetResponse(
-                    "Si el email está registrado, recibirás un código de recuperación",
-                    true
-            );
+        String genericMessage = "Si el email está registrado y verificado, recibirás un código de recuperación";
+        User user = userRepository.findByEmail(email).orElse(null);
+
+        // Misma respuesta exista o no el usuario: no revelamos qué emails están registrados.
+        if (user == null || !user.isVerified()) {
+            return new PasswordResetResponse(genericMessage, true);
         }
-        
-        User user = userRepository.findByEmail(email).get();
-        
-        if (!user.isVerified()) {
-            return new PasswordResetResponse(
-                    "Si el email está registrado y verificado, recibirás un código de recuperación",
-                    true
-            );
-        }
-        
+
         String rateKey = RESET_RATE_PREFIX + email;
-        if (redisTemplate.hasKey(rateKey)) {
+        if (Boolean.TRUE.equals(redisTemplate.hasKey(rateKey))) {
             Long ttl = redisTemplate.getExpire(rateKey, TimeUnit.MINUTES);
             return new PasswordResetResponse(
                     "Ya solicitaste un código de recuperación. Espera " + ttl + " minutos e intenta de nuevo.",
-                    false
-            );
+                    false);
         }
-        
-        String resetToken = generateResetToken();
-        String tokenKey = RESET_TOKEN_PREFIX + email;
-        
-        redisTemplate.opsForValue().set(tokenKey, resetToken, RESET_TOKEN_EXPIRATION_MINUTES, TimeUnit.MINUTES);
-        
-        redisTemplate.opsForValue().set(rateKey, "1", RESET_TOKEN_EXPIRATION_MINUTES, TimeUnit.MINUTES);
-        
-        otpEmailService.sendPasswordResetEmail(email, resetToken);
-        
-        return new PasswordResetResponse(
-                "Si el email está registrado y verificado, recibirás un código de recuperación",
-                true
-        );
-    }
-    
-    public PasswordResetResponse verifyResetCode(String code) {
-        String email = findEmailByResetToken(code);
-        if (email == null) {
-            String attemptsKey = RESET_ATTEMPTS_PREFIX + "global";
-            incrementResetAttempts("unknown", attemptsKey);
-            return new PasswordResetResponse("Código inválido o expirado", false);
-        }
-        
-        String attemptsKey = RESET_ATTEMPTS_PREFIX + email;
-        int attempts = getResetAttempts(email, attemptsKey);
-        if (attempts >= RESET_MAX_ATTEMPTS) {
-            return new PasswordResetResponse("Has excedido los intentos máximos. Solicita un nuevo código.", false);
-        }
-        
-        String tokenKey = RESET_TOKEN_PREFIX + email;
-        String storedToken = redisTemplate.opsForValue().get(tokenKey);
-        
-        if (storedToken == null || !storedToken.equals(code)) {
-            incrementResetAttempts(email, attemptsKey);
-            int remaining = RESET_MAX_ATTEMPTS - getResetAttempts(email, attemptsKey);
-            return new PasswordResetResponse("Código inválido. Intentos restantes: " + remaining, false);
-        }
-        
-        redisTemplate.delete(tokenKey);
-        
-        return new PasswordResetResponse("Código verificado correctamente", true);
-    }
-    
-    public PasswordResetResponse resetPassword(String email, String newPassword) {
-        User user = userRepository.findByEmail(email)
-                .orElse(null);
-        
-        if (user == null) {
-            return new PasswordResetResponse("Usuario no encontrado", false);
-        }
-        
-        user.setPassword(passwordEncoder.encode(newPassword));
-        userRepository.save(user);
-        
-        String attemptsKey = RESET_ATTEMPTS_PREFIX + email;
-        redisTemplate.delete(attemptsKey);
-        
-        log.info("Contraseña reestablecida para {}", email);
-        
-        return new PasswordResetResponse("Contraseña actualizada correctamente", true);
-    }
-    
-    private String findEmailByResetToken(String token) {
-        var keys = redisTemplate.keys(RESET_TOKEN_PREFIX + "*");
-        if (keys == null || keys.isEmpty()) {
-            return null;
-        }
-        for (var key : keys) {
-            String storedToken = redisTemplate.opsForValue().get(key);
-            if (token.equals(storedToken)) {
-                return key.toString().replace(RESET_TOKEN_PREFIX, "");
-            }
-        }
-        return null;
-    }
-    
-    private String generateResetToken() {
-        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < RESET_TOKEN_LENGTH; i++) {
-            sb.append(chars.charAt(SECURE_RANDOM.nextInt(chars.length())));
-        }
-        return sb.toString();
-    }
-    
-    private int getResetAttempts(String email, String attemptsKey) {
-        String attempts = redisTemplate.opsForValue().get(attemptsKey);
-        return attempts != null ? Integer.parseInt(attempts) : 0;
-    }
-    
-    private void incrementResetAttempts(String email, String attemptsKey) {
-        Long attempts = redisTemplate.opsForValue().increment(attemptsKey);
-        if (attempts != null && attempts == 1) {
-            redisTemplate.expire(attemptsKey, RESET_TOKEN_EXPIRATION_MINUTES * 2, TimeUnit.MINUTES);
-        }
+
+        String code = generateResetCode();
+        redisTemplate.opsForValue().set(RESET_CODE_PREFIX + code, email, RESET_CODE_EXPIRATION_MINUTES, TimeUnit.MINUTES);
+        redisTemplate.opsForValue().set(rateKey, "1", RESET_CODE_EXPIRATION_MINUTES, TimeUnit.MINUTES);
+        otpEmailService.sendPasswordResetEmail(email, code);
+
+        return new PasswordResetResponse(genericMessage, true);
     }
 
-    public PasswordResetResponse verifyResetToken(String token) {
-        String email = findEmailByResetToken(token);
+    /** Paso 2: canjea el código del correo (un solo uso) por un resetToken. */
+    public PasswordResetResponse verifyResetCode(String code) {
+        String email = redisTemplate.opsForValue().getAndDelete(RESET_CODE_PREFIX + code);
+        if (email == null) {
+            return new PasswordResetResponse("Código inválido o expirado", false);
+        }
+
+        String resetToken = UUID.randomUUID().toString();
+        redisTemplate.opsForValue().set(RESET_TOKEN_PREFIX + resetToken, email, RESET_TOKEN_EXPIRATION_MINUTES, TimeUnit.MINUTES);
+        return new PasswordResetResponse("Código verificado correctamente", true, resetToken);
+    }
+
+    /** Paso 3: cambia la contraseña. El resetToken se consume: no se puede reutilizar. */
+    @Transactional
+    public PasswordResetResponse resetPassword(String resetToken, String newPassword) {
+        String email = redisTemplate.opsForValue().getAndDelete(RESET_TOKEN_PREFIX + resetToken);
         if (email == null) {
             return new PasswordResetResponse("Token inválido o expirado", false);
         }
@@ -260,13 +178,20 @@ public class AuthService {
             return new PasswordResetResponse("Token inválido o expirado", false);
         }
 
-        String tokenKey = RESET_TOKEN_PREFIX + email;
-        String storedToken = redisTemplate.opsForValue().get(tokenKey);
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        redisTemplate.delete(RESET_RATE_PREFIX + email);
 
-        if (storedToken == null || !storedToken.equals(token)) {
-            return new PasswordResetResponse("Token inválido o expirado", false);
+        log.info("Contraseña reestablecida para usuario id={}", user.getId());
+        return new PasswordResetResponse("Contraseña actualizada correctamente", true);
+    }
+
+    private String generateResetCode() {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < RESET_CODE_LENGTH; i++) {
+            sb.append(chars.charAt(SECURE_RANDOM.nextInt(chars.length())));
         }
-
-        return new PasswordResetResponse("Token válido", true);
+        return sb.toString();
     }
 }

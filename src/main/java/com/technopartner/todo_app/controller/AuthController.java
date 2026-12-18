@@ -47,6 +47,6 @@ public class AuthController {
     
     @PostMapping("/reset-password")
     public ResponseEntity<PasswordResetResponse> resetPassword(@Valid @RequestBody ResetPasswordFinishRequest request) {
-        return ResponseEntity.ok(authService.resetPassword(request.getEmail(), request.getNewPassword()));
+        return ResponseEntity.ok(authService.resetPassword(request.getResetToken(), request.getNewPassword()));
     }
 }
