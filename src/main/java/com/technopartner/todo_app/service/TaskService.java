@@ -158,7 +158,7 @@ public class TaskService {
                 .orElseThrow(() -> ApiException.notFound("Tarea no encontrada"));
         
         if (!task.getUser().getEmail().equals(userEmail)) {
-            throw ApiException.unauthorized("No tienes permiso para modificar esta tarea");
+            throw ApiException.notFound("Tarea no encontrada"); // 404: no revelar que la tarea existe
         }
         
         return task;

@@ -9,7 +9,7 @@ public class InvalidStateTransitionException extends ApiException {
     
     public InvalidStateTransitionException(TaskStatus current, TaskStatus target) {
         super(
-            String.format("No se puede transiciónar de '%s' a '%s'", 
+            String.format("No se puede hacer la transición de '%s' a '%s'", 
                 current.getDisplayName(), target.getDisplayName()),
             org.springframework.http.HttpStatus.BAD_REQUEST
         );
