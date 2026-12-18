@@ -36,6 +36,14 @@ public class AuthController {
         return ResponseEntity.ok(authService.verifyOtp(request));
     }
     
+    /** Renueva el JWT vigente (la ruta exige autenticación en SecurityConfig). */
+    @PostMapping("/refresh")
+    public ResponseEntity<AuthResponse> refresh(@RequestHeader("Authorization") String authHeader) {
+        io.jsonwebtoken.Claims claims = jwtUtils.parse(authHeader.substring(7));
+        rateLimiter.hit("refresh:" + claims.getSubject(), 30, Duration.ofHours(1));
+        return ResponseEntity.ok(authService.refresh(claims));
+    }
+
     /** Cierra la sesión: el JWT enviado deja de valer. Siempre 204, sea o no válido el token. */
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {

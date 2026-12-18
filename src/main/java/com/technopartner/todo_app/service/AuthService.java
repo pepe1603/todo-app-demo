@@ -33,6 +33,9 @@ public class AuthService {
     private final OtpEmailService otpEmailService;
     private final RedisTemplate<String, String> redisTemplate;
     private final TokenRevocationService tokenRevocationService;
+
+    @org.springframework.beans.factory.annotation.Value("${app.jwt.max-session-hours:8}")
+    private long maxSessionHours;
     
     // Claves Redis del flujo de recuperación (todas con TTL):
     //   reset:code:{CODIGO}   -> email   (código enviado por correo, 15 min)
@@ -128,6 +131,23 @@ public class AuthService {
         }
 
         otpEmailService.sendOtpEmail(email, otpService.generateOtp(email));
+    }
+
+    /** Renueva el token antes de que venza. Respeta la duración máxima de sesión y revoca el token anterior. */
+    public AuthResponse refresh(io.jsonwebtoken.Claims claims) {
+        String email = claims.getSubject();
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> ApiException.unauthorized("Sesión inválida. Inicia sesión de nuevo."));
+
+        long authTime = jwtUtils.getAuthTime(claims);
+        long ageSeconds = java.time.Instant.now().getEpochSecond() - authTime;
+        if (ageSeconds > maxSessionHours * 3600) {
+            throw ApiException.unauthorized("La sesión alcanzó su duración máxima. Inicia sesión de nuevo.");
+        }
+
+        tokenRevocationService.revoke(claims); // el token anterior deja de valer
+        String token = jwtUtils.generateToken(email, authTime);
+        return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getFullName());
     }
 
     private String dummyHash() {

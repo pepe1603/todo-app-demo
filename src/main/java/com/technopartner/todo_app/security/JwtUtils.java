@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
+import java.time.Instant;
 import java.util.Date;
 
 @Component
@@ -26,15 +27,33 @@ public class JwtUtils {
     }
     
     public String generateToken(String email) {
+        return generateToken(email, Instant.now().getEpochSecond());
+    }
+
+    /**
+     * authTime = momento del login original (epoch en segundos). Se conserva al renovar el token,
+     * así la sesión tiene una duración máxima aunque se renueve una y otra vez.
+     */
+    public String generateToken(String email, long authTime) {
         return Jwts.builder()
                 .id(java.util.UUID.randomUUID().toString()) // jti: permite revocar este token concreto
                 .subject(email)
+                .claim("auth_time", authTime)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + jwtExpiration))
                 .signWith(getSigningKey())
                 .compact();
     }
-    
+
+    /** Momento del login original; en tokens antiguos sin el claim se usa la fecha de emisión. */
+    public long getAuthTime(io.jsonwebtoken.Claims claims) {
+        Object value = claims.get("auth_time");
+        if (value instanceof Number n) {
+            return n.longValue();
+        }
+        return claims.getIssuedAt().toInstant().getEpochSecond();
+    }
+
     /** Verifica firma y caducidad y devuelve los claims; lanza JwtException si el token no es válido. */
     public io.jsonwebtoken.Claims parse(String token) {
         return Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(token).getPayload();
