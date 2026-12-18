@@ -19,6 +19,9 @@ public class RedisConfig {
     @Value("${spring.data.redis.port:6379}")
     private int redisPort;
     
+    @Value("${spring.data.redis.username:}")
+    private String redisUsername;
+
     @Value("${spring.data.redis.password:}")
     private String redisPassword;
     
@@ -29,6 +32,9 @@ public class RedisConfig {
     public RedisConnectionFactory redisConnectionFactory() {
         RedisStandaloneConfiguration config = new RedisStandaloneConfiguration(redisHost, redisPort);
         
+        if (redisUsername != null && !redisUsername.isEmpty()) {
+            config.setUsername(redisUsername);
+        }
         if (redisPassword != null && !redisPassword.isEmpty()) {
             config.setPassword(redisPassword);
         }
@@ -37,7 +43,7 @@ public class RedisConfig {
             LettuceClientConfiguration.builder();
         
         if (sslEnabled) {
-            builder.useSsl().disablePeerVerification();
+            builder.useSsl(); // verifica el certificado del servidor (Upstash usa CA publica)
         }
         
         return new LettuceConnectionFactory(config, builder.build());
