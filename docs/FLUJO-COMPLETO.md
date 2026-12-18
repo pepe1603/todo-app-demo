@@ -69,18 +69,19 @@ sequenceDiagram
 
 ## a) REGISTRO ana@test.dev
 
-**Qué pasa:** la API recibe nombre, email y contraseña. Guarda al usuario con `is_verified = false` y la contraseña **cifrada con BCrypt** (el prefijo `$2a$10$` lo delata; nunca se guarda en claro). Genera un código de 6 dígitos y lo guarda en **Redis** con una vida de 5 minutos (`ttl=299s`). Luego envía el correo.
+**Qué pasa:** la API recibe nombre, email y contraseña. Máximo 5 registros por IP y hora (`RateLimiter`, claves `rl:register:…` en Redis). La respuesta es la misma si el email ya existía, para no revelar quién está registrado. Guarda al usuario con `is_verified = false` y la contraseña **cifrada con BCrypt** (el prefijo `$2a$10$` lo delata; nunca se guarda en claro). Genera un código de 6 dígitos y lo guarda en **Redis** con una vida de 5 minutos (`ttl=299s`). Luego envía el correo.
 
 **Quién lo atiende:** `AuthController.register` → `AuthService.register` → `UserRepository.save` (PostgreSQL) + `OtpService.generateOtp` (Redis) + `OtpEmailService.sendOtpEmail` (SMTP).
 
 ```text
 $ curl -i -X POST http://localhost:9090/api/auth/register -H 'Content-Type: application/json' -d '{"fullName": "Ana Pérez", "email": "ana@test.dev", "password": "Secreto123"}'
 HTTP 200
-{"message":"Usuario creado. Por favor verifica tu cuenta con el código enviado a tu email.","userId":3,"email":"ana@test.dev"}
+{"message":"Si el email es válido, recibirás un código de verificación para activar tu cuenta.","userId":8,"email":"ana@test.dev"}
 PG> select id,email,is_verified,verified_at,created_at,left(password,7) as pw_prefix from users
-     {'id': 3, 'email': 'ana@test.dev', 'is_verified': False, 'verified_at': None, 'created_at': datetime.datetime(2026, 12, 18, 8, 3, 5, 265109), 'pw_prefix': '$2a$10$'}
+     {'id': 8, 'email': 'ana@test.dev', 'is_verified': False, 'verified_at': None, 'created_at': datetime.datetime(2026, 12, 18, 8, 32, 51, 168740), 'pw_prefix': '$2a$10$'}
 REDIS> SCAN *
-     otp:ana@test.dev  ttl=299s  value=775703
+     otp:ana@test.dev  ttl=299s  value=950463
+     rl:register:0:0:0:0:0:0:0:1  ttl=3599s  value=1
 ```
 
 
@@ -90,8 +91,8 @@ REDIS> SCAN *
 
 ```text
 MAILPIT> para ana@test.dev | asunto: Código de verificación - TechnoPartner
-     texto: Tu código de verificación es: 775703 Este código expirará en 5 minutos. Si no solicitaste este código, por favor ignora este mensaje.
-OTP leído: 775703
+     texto: Tu código de verificación es: 950463 Este código expirará en 5 minutos. Si no solicitaste este código, por favor ignora este mensaje.
+OTP leído: 950463
 ```
 
 
@@ -99,17 +100,17 @@ OTP leído: 775703
 
 **Qué pasa:** se envía el código. Si coincide con el de Redis, el usuario pasa a `is_verified = true` (con fecha en `verified_at`), el código se borra de Redis (un solo uso) y la API entrega un **JWT**.
 
-**Quién lo atiende:** `AuthController.verify` → `AuthService.verifyOtp` → `OtpService.validateOtp` (máximo 3 intentos) → `JwtUtils.generateToken`.
+**Quién lo atiende:** `AuthController.verify` → `AuthService.verifyOtp` → `OtpService.validateOtp` (máximo 3 intentos: al tercer fallo el código se borra y hay que pedir uno nuevo) → `JwtUtils.generateToken`.
 
 ```text
-$ curl -i -X POST http://localhost:9090/api/auth/verify -H 'Content-Type: application/json' -d '{"email": "ana@test.dev", "otp": "775703"}'
+$ curl -i -X POST http://localhost:9090/api/auth/verify -H 'Content-Type: application/json' -d '{"email": "ana@test.dev", "otp": "950463"}'
 HTTP 200
-{"token":"<JWT recortado>","type":"Bearer","userId":3,"email":"ana@test.dev","fullName":"Ana Pérez"}
+{"token":"<JWT recortado>","type":"Bearer","userId":8,"email":"ana@test.dev","fullName":"Ana Pérez"}
 JWT (recortado): eyJhbGciOiJIU……
 PG> select id,email,is_verified,verified_at from users where email='ana@test.dev'
-     {'id': 3, 'email': 'ana@test.dev', 'is_verified': True, 'verified_at': datetime.datetime(2026, 12, 18, 8, 3, 10, 65749)}
+     {'id': 8, 'email': 'ana@test.dev', 'is_verified': True, 'verified_at': datetime.datetime(2026, 12, 18, 8, 32, 55, 146891)}
 REDIS> SCAN *
-     (sin claves)
+     rl:register:0:0:0:0:0:0:0:1  ttl=3595s  value=1
 ```
 
 
@@ -117,12 +118,12 @@ REDIS> SCAN *
 
 **Qué pasa:** con la cuenta verificada, el login comprueba email y contraseña (BCrypt) y devuelve un JWT nuevo. Una cuenta sin verificar recibe un error y no puede entrar.
 
-**Quién lo atiende:** `AuthService.login` → `AuthenticationManager` (`DaoAuthenticationProvider` + `BCryptPasswordEncoder`) → `JwtUtils`.
+**Quién lo atiende:** `AuthController.login` (límite de 5 intentos por IP+email cada 15 min, error 429 al superarlo) → `AuthService.login`, que comprueba la contraseña con `BCryptPasswordEncoder` *antes* de mirar si la cuenta está verificada → `JwtUtils`. Un email inexistente y una contraseña incorrecta dan exactamente el mismo error.
 
 ```text
 $ curl -i -X POST http://localhost:9090/api/auth/login -H 'Content-Type: application/json' -d '{"email": "ana@test.dev", "password": "Secreto123"}'
 HTTP 200
-{"token":"<JWT recortado>","type":"Bearer","userId":3,"email":"ana@test.dev","fullName":"Ana Pérez"}
+{"token":"<JWT recortado>","type":"Bearer","userId":8,"email":"ana@test.dev","fullName":"Ana Pérez"}
 ```
 
 
@@ -135,14 +136,14 @@ HTTP 200
 ```text
 $ curl -i -X POST http://localhost:9090/api/tasks -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{"title": "Preparar demo", "description": "Para el portfolio", "dueDate": "2026-12-30T10:00:00"}'
 HTTP 200
-{"completedAt":null,"createdAt":"2026-12-18T08:03:11.08474527","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":3,"status":"PENDING","title":"Preparar demo"}
+{"completedAt":null,"createdAt":"2026-12-18T08:32:56.701375723","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":7,"status":"PENDING","title":"Preparar demo"}
 
 $ curl -i -X POST http://localhost:9090/api/tasks -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{"title": "Revisar CORS", "description": "Antes del deploy"}'
 HTTP 200
-{"completedAt":null,"createdAt":"2026-12-18T08:03:11.441014838","description":"Antes del deploy","dueDate":null,"id":4,"status":"PENDING","title":"Revisar CORS"}
+{"completedAt":null,"createdAt":"2026-12-18T08:32:57.22670661","description":"Antes del deploy","dueDate":null,"id":8,"status":"PENDING","title":"Revisar CORS"}
 PG> select id,title,status,user_id,due_date from tasks order by id
-     {'id': 3, 'title': 'Preparar demo', 'status': 'PENDING', 'user_id': 3, 'due_date': datetime.datetime(2026, 12, 30, 10, 0)}
-     {'id': 4, 'title': 'Revisar CORS', 'status': 'PENDING', 'user_id': 3, 'due_date': None}
+     {'id': 7, 'title': 'Preparar demo', 'status': 'PENDING', 'user_id': 8, 'due_date': datetime.datetime(2026, 12, 30, 10, 0)}
+     {'id': 8, 'title': 'Revisar CORS', 'status': 'PENDING', 'user_id': 8, 'due_date': None}
 ```
 
 
@@ -152,10 +153,10 @@ Dos tareas más, una con fecha próxima y otra ya vencida, para ver cómo las us
 
 ```text
 PG> select id,title,status,due_date from tasks order by id
-     {'id': 3, 'title': 'Preparar demo', 'status': 'PENDING', 'due_date': datetime.datetime(2026, 12, 30, 10, 0)}
-     {'id': 4, 'title': 'Revisar CORS', 'status': 'PENDING', 'due_date': None}
-     {'id': 5, 'title': 'Entregar CV', 'status': 'PENDING', 'due_date': datetime.datetime(2026, 12, 20, 9, 0)}
-     {'id': 6, 'title': 'Pagar dominio', 'status': 'PENDING', 'due_date': datetime.datetime(2026, 12, 10, 9, 0)}
+     {'id': 7, 'title': 'Preparar demo', 'status': 'PENDING', 'due_date': datetime.datetime(2026, 12, 30, 10, 0)}
+     {'id': 8, 'title': 'Revisar CORS', 'status': 'PENDING', 'due_date': None}
+     {'id': 9, 'title': 'Entregar CV', 'status': 'PENDING', 'due_date': datetime.datetime(2026, 12, 20, 9, 0)}
+     {'id': 10, 'title': 'Pagar dominio', 'status': 'PENDING', 'due_date': datetime.datetime(2026, 12, 10, 9, 0)}
 ```
 
 
@@ -168,7 +169,7 @@ PG> select id,title,status,due_date from tasks order by id
 ```text
 $ curl -i -X GET http://localhost:9090/api/tasks -H 'Authorization: Bearer <JWT>'
 HTTP 200
-[{"completedAt":null,"createdAt":"2026-12-18T08:03:11.084745","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":3,"status":"PENDING","title":"Preparar demo"},{"completedAt":null,"createdAt":"2026-12-18T08:03:11.441015","description":"Antes del deploy","dueDate":null,"id":4,"status":"PENDING","title":"Revisar CORS"},{"completedAt":null,"createdAt":"2026-12-18T08:03:11.884375","description":null,"dueDate":"2026-12-20T09:00:00","id":5,"status":"PENDING","title":"Entregar CV"},{"completedAt":null,"createdAt":"2026-12-18T08:03:12.243853","description":null,"dueDate":"2026-12-10
+[{"completedAt":null,"createdAt":"2026-12-18T08:32:56.701376","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":7,"status":"PENDING","title":"Preparar demo"},{"completedAt":null,"createdAt":"2026-12-18T08:32:57.226707","description":"Antes del deploy","dueDate":null,"id":8,"status":"PENDING","title":"Revisar CORS"},{"completedAt":null,"createdAt":"2026-12-18T08:32:57.831353","description":null,"dueDate":"2026-12-20T09:00:00","id":9,"status":"PENDING","title":"Entregar CV"},{"completedAt":null,"createdAt":"2026-12-18T08:32:58.351029","description":null,"dueDate":"2026-12-10
 ```
 
 
@@ -177,25 +178,25 @@ HTTP 200
 **Qué pasa:** el estado no se puede cambiar libremente. `TaskStatusTransition` define las transiciones válidas y `TaskService.changeStatus` las comprueba. Aquí `PENDING → IN_PROGRESS → COMPLETED` es válido; `COMPLETED → PENDING` se rechaza con **HTTP 400** y la tarea no cambia en PostgreSQL. Al completar se rellena `completed_at`.
 
 ```text
-$ curl -i -X PATCH http://localhost:9090/api/tasks/3/status?status=IN_PROGRESS -H 'Authorization: Bearer <JWT>'
+$ curl -i -X PATCH http://localhost:9090/api/tasks/7/status?status=IN_PROGRESS -H 'Authorization: Bearer <JWT>'
 HTTP 200
-{"completedAt":null,"createdAt":"2026-12-18T08:03:11.084745","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":3,"status":"IN_PROGRESS","title":"Preparar demo"}
+{"completedAt":null,"createdAt":"2026-12-18T08:32:56.701376","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":7,"status":"IN_PROGRESS","title":"Preparar demo"}
 PG> select id,status,completed_at from tasks where id=%s
-     {'id': 3, 'status': 'IN_PROGRESS', 'completed_at': None}
+     {'id': 7, 'status': 'IN_PROGRESS', 'completed_at': None}
 
 --- transición VÁLIDA IN_PROGRESS -> COMPLETED (arriba otra válida PENDING -> IN_PROGRESS); ahora una NO válida COMPLETED -> PENDING
 
-$ curl -i -X PATCH http://localhost:9090/api/tasks/3/status?status=COMPLETED -H 'Authorization: Bearer <JWT>'
+$ curl -i -X PATCH http://localhost:9090/api/tasks/7/status?status=COMPLETED -H 'Authorization: Bearer <JWT>'
 HTTP 200
-{"completedAt":"2026-12-18T08:03:13.752399911","createdAt":"2026-12-18T08:03:11.084745","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":3,"status":"COMPLETED","title":"Preparar demo"}
+{"completedAt":"2026-12-18T08:33:00.364426592","createdAt":"2026-12-18T08:32:56.701376","description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":7,"status":"COMPLETED","title":"Preparar demo"}
 PG> select id,status,completed_at from tasks where id=%s
-     {'id': 3, 'status': 'COMPLETED', 'completed_at': datetime.datetime(2026, 12, 18, 8, 3, 13, 752400)}
+     {'id': 7, 'status': 'COMPLETED', 'completed_at': datetime.datetime(2026, 12, 18, 8, 33, 0, 364427)}
 
-$ curl -i -X PATCH http://localhost:9090/api/tasks/3/status?status=PENDING -H 'Authorization: Bearer <JWT>'
+$ curl -i -X PATCH http://localhost:9090/api/tasks/7/status?status=PENDING -H 'Authorization: Bearer <JWT>'
 HTTP 400
-{"message":"No se puede hacer la transición de 'Completada' a 'Pendiente'","status":400,"timestamp":"2026-12-18T08:03:14.366147841"}
+{"message":"No se puede hacer la transición de 'Completada' a 'Pendiente'","status":400,"timestamp":"2026-12-18T08:33:01.152605700"}
 PG> select id,status from tasks where id=%s
-     {'id': 3, 'status': 'COMPLETED'}
+     {'id': 7, 'status': 'COMPLETED'}
 ```
 
 
@@ -210,7 +211,7 @@ $ curl -i -X GET http://localhost:9090/api/tasks/stats -H 'Authorization: Bearer
 HTTP 200
 {"cancelled":0,"completed":1,"completionRate":25.0,"inProgress":0,"overdue":1,"pending":3,"total":4}
 REDIS> SCAN *
-     (sin claves)
+     rl:register:0:0:0:0:0:0:0:1  ttl=3588s  value=1
 ```
 
 
@@ -223,12 +224,12 @@ REDIS> SCAN *
 ```text
 $ curl -i -X GET http://localhost:9090/api/tasks/details -H 'Authorization: Bearer <JWT>'
 HTTP 200
-[{"completedAt":"2026-12-18T08:03:13.7524","createdAt":"2026-12-18T08:03:11.084745","daysOverdue":null,"daysRemaining":null,"description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":3,"isOverdue":false,"status":"COMPLETED","title":"Preparar demo","userEmail":"ana@test.dev","userFullName":"Ana Pérez","userId":3},{"completedAt":null,"createdAt":"2026-12-18T08:03:11.441015","daysOverdue":null,"daysRemaining":null,"description":"Antes del deploy","dueDate":null,"id":4,"isOverdue":false,"status":"PENDING","title":"Revisar CORS","userEmail":"ana@test.dev","userFullName":"Ana Pérez","use
+[{"completedAt":"2026-12-18T08:33:00.364427","createdAt":"2026-12-18T08:32:56.701376","daysOverdue":null,"daysRemaining":null,"description":"Para el portfolio","dueDate":"2026-12-30T10:00:00","id":7,"isOverdue":false,"status":"COMPLETED","title":"Preparar demo","userEmail":"ana@test.dev","userFullName":"Ana Pérez","userId":8},{"completedAt":null,"createdAt":"2026-12-18T08:32:57.226707","daysOverdue":null,"daysRemaining":null,"description":"Antes del deploy","dueDate":null,"id":8,"isOverdue":false,"status":"PENDING","title":"Revisar CORS","userEmail":"ana@test.dev","userFullName":"Ana Pérez","u
 PG> select id,title,status,user_email,days_remaining,is_overdue,days_overdue from v_task_details order by id
-     {'id': 3, 'title': 'Preparar demo', 'status': 'COMPLETED', 'user_email': 'ana@test.dev', 'days_remaining': None, 'is_overdue': False, 'days_overdue': None}
-     {'id': 4, 'title': 'Revisar CORS', 'status': 'PENDING', 'user_email': 'ana@test.dev', 'days_remaining': None, 'is_overdue': False, 'days_overdue': None}
-     {'id': 5, 'title': 'Entregar CV', 'status': 'PENDING', 'user_email': 'ana@test.dev', 'days_remaining': 2, 'is_overdue': False, 'days_overdue': 0}
-     {'id': 6, 'title': 'Pagar dominio', 'status': 'PENDING', 'user_email': 'ana@test.dev', 'days_remaining': -7, 'is_overdue': True, 'days_overdue': 7}
+     {'id': 7, 'title': 'Preparar demo', 'status': 'COMPLETED', 'user_email': 'ana@test.dev', 'days_remaining': None, 'is_overdue': False, 'days_overdue': None}
+     {'id': 8, 'title': 'Revisar CORS', 'status': 'PENDING', 'user_email': 'ana@test.dev', 'days_remaining': None, 'is_overdue': False, 'days_overdue': None}
+     {'id': 9, 'title': 'Entregar CV', 'status': 'PENDING', 'user_email': 'ana@test.dev', 'days_remaining': 2, 'is_overdue': False, 'days_overdue': 0}
+     {'id': 10, 'title': 'Pagar dominio', 'status': 'PENDING', 'user_email': 'ana@test.dev', 'days_remaining': -7, 'is_overdue': True, 'days_overdue': 7}
 ```
 
 
@@ -240,15 +241,15 @@ PG> select id,title,status,user_email,days_remaining,is_overdue,days_overdue fro
 
 ```text
 MAILPIT> para luis@test.dev | asunto: Código de verificación - TechnoPartner
-     texto: Tu código de verificación es: 963429 Este código expirará en 5 minutos. Si no solicitaste este código, por favor ignora este mensaje.
+     texto: Tu código de verificación es: 803748 Este código expirará en 5 minutos. Si no solicitaste este código, por favor ignora este mensaje.
 
-$ curl -i -X PUT http://localhost:9090/api/tasks/3 -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{"title": "hackeada"}'
+$ curl -i -X PUT http://localhost:9090/api/tasks/7 -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{"title": "hackeada"}'
 HTTP 404
-{"message":"Tarea no encontrada","status":404,"timestamp":"2026-12-18T08:03:19.633779934"}
+{"message":"Tarea no encontrada","status":404,"timestamp":"2026-12-18T08:33:07.509199208"}
 
-$ curl -i -X PATCH http://localhost:9090/api/tasks/3/status?status=CANCELLED -H 'Authorization: Bearer <JWT>'
+$ curl -i -X PATCH http://localhost:9090/api/tasks/7/status?status=CANCELLED -H 'Authorization: Bearer <JWT>'
 HTTP 404
-{"message":"Tarea no encontrada","status":404,"timestamp":"2026-12-18T08:03:19.987198212"}
+{"message":"Tarea no encontrada","status":404,"timestamp":"2026-12-18T08:33:08.063518652"}
 
 $ curl -i -X GET http://localhost:9090/api/tasks -H 'Authorization: Bearer <JWT>'
 HTTP 200
@@ -286,30 +287,33 @@ $ curl -i -X POST http://localhost:9090/api/auth/forgot-password -H 'Content-Typ
 HTTP 200
 {"message":"Si el email está registrado y verificado, recibirás un código de recuperación","success":true}
 REDIS> SCAN *
-     reset:code:VKFTF3PM  ttl=900s  value=ana@test.dev
+     reset:code:9Q4UQ9G8  ttl=900s  value=ana@test.dev
      reset:rate:ana@test.dev  ttl=900s  value=1
+     rl:register:0:0:0:0:0:0:0:1  ttl=3581s  value=2
 MAILPIT> para ana@test.dev | asunto: Recuperación de contraseña - TechnoPartner
-     texto: Tu código de recuperación de contraseña es: VKFTF3PM Este código expirará en 15 minutos. Si no solicitaste este código, por favor ignora este mensaje.
-Código leído: VKFTF3PM
+     texto: Tu código de recuperación de contraseña es: 9Q4UQ9G8 Este código expirará en 15 minutos. Si no solicitaste este código, por favor ignora este mensaje.
+Código leído: 9Q4UQ9G8
 
-$ curl -i -X POST http://localhost:9090/api/auth/verify-reset-code -H 'Content-Type: application/json' -d '{"code": "VKFTF3PM"}'
+$ curl -i -X POST http://localhost:9090/api/auth/verify-reset-code -H 'Content-Type: application/json' -d '{"code": "9Q4UQ9G8"}'
 HTTP 200
-{"message":"Código verificado correctamente","resetToken":"f4adf748-8233-4202-801e-013a1a158bf7","success":true}
+{"message":"Código verificado correctamente","resetToken":"556059b9-c733-450c-ba03-0d953c0c0ec6","success":true}
 REDIS> SCAN *
      reset:rate:ana@test.dev  ttl=897s  value=1
-     reset:token:f4adf748-8233-4202-801e-013a1a158bf7  ttl=600s  value=ana@test.dev
+     reset:token:556059b9-c733-450c-ba03-0d953c0c0ec6  ttl=600s  value=ana@test.dev
+     rl:register:0:0:0:0:0:0:0:1  ttl=3578s  value=2
 
-$ curl -i -X POST http://localhost:9090/api/auth/reset-password -H 'Content-Type: application/json' -d '{"resetToken": "f4adf748-8233-4202-801e-013a1a158bf7", "newPassword": "NuevaClave456"}'
+$ curl -i -X POST http://localhost:9090/api/auth/reset-password -H 'Content-Type: application/json' -d '{"resetToken": "556059b9-c733-450c-ba03-0d953c0c0ec6", "newPassword": "NuevaClave456"}'
 HTTP 200
 {"message":"Contraseña actualizada correctamente","success":true}
 REDIS> SCAN *
-     (sin claves)
+     jwt:valid-after:ana@test.dev  ttl=900s  value=1797604393
+     rl:register:0:0:0:0:0:0:0:1  ttl=3577s  value=2
 PG> select id,email,left(password,7) as pw_prefix from users where email='ana@test.dev'
-     {'id': 3, 'email': 'ana@test.dev', 'pw_prefix': '$2a$10$'}
+     {'id': 8, 'email': 'ana@test.dev', 'pw_prefix': '$2a$10$'}
 
 --- reusar el mismo resetToken
 
-$ curl -i -X POST http://localhost:9090/api/auth/reset-password -H 'Content-Type: application/json' -d '{"resetToken": "f4adf748-8233-4202-801e-013a1a158bf7", "newPassword": "Hackeo999"}'
+$ curl -i -X POST http://localhost:9090/api/auth/reset-password -H 'Content-Type: application/json' -d '{"resetToken": "556059b9-c733-450c-ba03-0d953c0c0ec6", "newPassword": "Hackeo999"}'
 HTTP 200
 {"message":"Token inválido o expirado","success":false}
 
@@ -317,11 +321,11 @@ HTTP 200
 
 $ curl -i -X POST http://localhost:9090/api/auth/login -H 'Content-Type: application/json' -d '{"email": "ana@test.dev", "password": "Secreto123"}'
 HTTP 401
-{"message":"Credenciales inválidas","status":401,"timestamp":"2026-12-18T08:03:25.129802656"}
+{"message":"Credenciales inválidas","status":401,"timestamp":"2026-12-18T08:33:14.439533933"}
 
 $ curl -i -X POST http://localhost:9090/api/auth/login -H 'Content-Type: application/json' -d '{"email": "ana@test.dev", "password": "NuevaClave456"}'
 HTTP 200
-{"token":"<JWT recortado>","type":"Bearer","userId":3,"email":"ana@test.dev","fullName":"Ana Pérez"}
+{"token":"<JWT recortado>","type":"Bearer","userId":8,"email":"ana@test.dev","fullName":"Ana Pérez"}
 ```
 
 
@@ -358,6 +362,13 @@ sequenceDiagram
 - **CORS:** lo aplica el **navegador**, no el servidor. Como Vercel y la API están en dominios distintos, el navegador envía antes una petición `OPTIONS` (preflight). La API responde con `Access-Control-Allow-Origin` solo si el origen figura en `CORS_ALLOWED_ORIGINS` (por ejemplo `https://tu-portfolio.vercel.app`). Si falta, el navegador bloquea la respuesta aunque la API haya funcionado.
 - **Servicios gestionados:** PostgreSQL en Aiven (`?sslmode=require`), Redis en Upstash (TLS) y correo con Resend. Sus credenciales viven en el `.env` del VPS, que nunca se sube a Git.
 
+## Protecciones de sesión
+
+- **Logout real:** `POST /api/auth/logout` guarda el identificador (`jti`) del JWT en Redis hasta que caduque; ese token deja de valer al instante.
+- **Cambio de contraseña:** al completar `reset-password`, todos los JWT emitidos antes dejan de valer (`jwt:valid-after:{email}` en Redis).
+- **Límite de intentos:** login y registro devuelven 429 si se abusa. Detrás de Caddy se usa la IP real del cliente (`X-Forwarded-For`).
+- **No se implementó refresh token:** los JWT duran 15 minutos y, con logout y revocación, el riesgo de un token robado queda acotado.
+
 ## Problemas de seguridad que se encontraron y corrigieron al preparar este ejemplo
 
 - **Cambio de contraseña sin prueba:** `reset-password` aceptaba solo `email` y `newPassword`, así que cualquiera podía cambiar la contraseña de otro usuario. Ahora exige un `resetToken` de un solo uso.
@@ -366,4 +377,9 @@ sequenceDiagram
 - **Sin token:** Spring devolvía 403; ahora devuelve 401.
 - **CORS abierto a cualquier origen** (`*`): ahora usa una lista explícita.
 - **Redis con TLS sin verificar el certificado:** ahora se verifica.
+- **OTP sin bloqueo:** se podían probar los 1.000.000 de códigos; ahora se invalida a los 3 fallos.
+- **Enumeración de emails:** registro, login, verificación y reenvío de OTP revelaban si un email existía; ahora responden igual.
+- **Fuerza bruta en login y registro:** sin límite; ahora 429.
+- **JWT robado válido tras cambiar la contraseña o salir:** ahora se revoca.
+- **El filtro JWT ocultaba los errores:** ahora los registra (sin imprimir el token).
 - **`JWT_SECRET` con valor por defecto** (`your-secret-key-here`): ahora es obligatorio.
