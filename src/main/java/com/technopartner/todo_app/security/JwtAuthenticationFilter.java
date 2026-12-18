@@ -11,11 +11,13 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 
+@Slf4j
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     
@@ -56,8 +58,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     SecurityContextHolder.getContext().setAuthentication(authToken);
                 }
             }
+        } catch (io.jsonwebtoken.JwtException | IllegalArgumentException e) {
+            // Token mal formado, firmado con otra clave o caducado: es normal, no se registra el token.
+            log.debug("JWT rechazado: {}", e.getClass().getSimpleName());
         } catch (Exception e) {
-            // Token inválido
+            log.warn("Error inesperado al autenticar con JWT: {}", e.toString());
         }
         
         filterChain.doFilter(request, response);
