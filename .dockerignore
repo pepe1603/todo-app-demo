@@ -1,0 +1,13 @@
+.git
+.gitignore
+target
+.env
+.env.*
+docs
+*.md
+compose.dev.yml
+docker-compose.yml
+Dockerfile
+.mvn
+mvnw
+mvnw.cmd

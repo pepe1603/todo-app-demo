@@ -6,6 +6,9 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Swagger apagado en produccion; para activarlo pon SPRINGDOC_ENABLED=true en el .env del VPS.
+      SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
     expose:
       - "9090"          # solo visible dentro de la red interna, no se publica al exterior
     networks:
@@ -22,7 +25,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - api
+      api:
+        condition: service_healthy   # Caddy arranca cuando la API ya responde /actuator/health
     networks:
       - internal
 
