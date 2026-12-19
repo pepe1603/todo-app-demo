@@ -35,14 +35,24 @@ public class JwtUtils {
      * así la sesión tiene una duración máxima aunque se renueve una y otra vez.
      */
     public String generateToken(String email, long authTime) {
+        return generateToken(email, authTime, 0);
+    }
+
+    /** refreshCount = renovaciones ya hechas en esta sesión; viaja en el token y por eso cuenta en todas las ventanas. */
+    public String generateToken(String email, long authTime, int refreshCount) {
         return Jwts.builder()
                 .id(java.util.UUID.randomUUID().toString()) // jti: permite revocar este token concreto
                 .subject(email)
                 .claim("auth_time", authTime)
+                .claim("refresh_count", refreshCount)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + jwtExpiration))
                 .signWith(getSigningKey())
                 .compact();
+    }
+
+    public int getRefreshCount(io.jsonwebtoken.Claims claims) {
+        return claims.get("refresh_count") instanceof Number n ? n.intValue() : 0;
     }
 
     /** Momento del login original; en tokens antiguos sin el claim se usa la fecha de emisión. */

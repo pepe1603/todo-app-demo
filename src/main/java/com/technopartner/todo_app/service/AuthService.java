@@ -36,6 +36,9 @@ public class AuthService {
 
     @org.springframework.beans.factory.annotation.Value("${app.jwt.max-session-hours:8}")
     private long maxSessionHours;
+
+    @org.springframework.beans.factory.annotation.Value("${app.jwt.max-refreshes:3}")
+    private int maxRefreshes;
     
     // Claves Redis del flujo de recuperación (todas con TTL):
     //   reset:code:{CODIGO}   -> email   (código enviado por correo, 15 min)
@@ -145,8 +148,13 @@ public class AuthService {
             throw ApiException.unauthorized("La sesión alcanzó su duración máxima. Inicia sesión de nuevo.");
         }
 
+        int refreshCount = jwtUtils.getRefreshCount(claims);
+        if (refreshCount >= maxRefreshes) {
+            throw ApiException.unauthorized("La sesión alcanzó su límite de renovaciones. Inicia sesión de nuevo.");
+        }
+
         tokenRevocationService.revoke(claims); // el token anterior deja de valer
-        String token = jwtUtils.generateToken(email, authTime);
+        String token = jwtUtils.generateToken(email, authTime, refreshCount + 1);
         return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getFullName());
     }
 

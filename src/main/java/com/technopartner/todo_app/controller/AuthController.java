@@ -40,7 +40,6 @@ public class AuthController {
     @PostMapping("/refresh")
     public ResponseEntity<AuthResponse> refresh(@RequestHeader("Authorization") String authHeader) {
         io.jsonwebtoken.Claims claims = jwtUtils.parse(authHeader.substring(7));
-        rateLimiter.hit("refresh:" + claims.getSubject(), 30, Duration.ofHours(1));
         return ResponseEntity.ok(authService.refresh(claims));
     }
 

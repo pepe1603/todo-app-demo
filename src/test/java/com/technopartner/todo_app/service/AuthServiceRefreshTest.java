@@ -2,6 +2,7 @@ package com.technopartner.todo_app.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -47,6 +48,7 @@ class AuthServiceRefreshTest {
         service = new AuthService(users, mock(PasswordEncoder.class), jwt, mock(OtpService.class),
                 mock(OtpEmailService.class), mock(RedisTemplate.class), revocation);
         ReflectionTestUtils.setField(service, "maxSessionHours", 8L);
+        ReflectionTestUtils.setField(service, "maxRefreshes", 3);
 
         User user = new User();
         user.setEmail("ana@test.dev");
@@ -60,7 +62,8 @@ class AuthServiceRefreshTest {
     void renewsWithinMaxSessionKeepingTheOriginalLoginTimeAndRevokingTheOldToken() {
         long loginAt = Instant.now().getEpochSecond() - 3600; // hace 1 h
         when(jwt.getAuthTime(claims)).thenReturn(loginAt);
-        when(jwt.generateToken("ana@test.dev", loginAt)).thenReturn("NEW-TOKEN");
+        when(jwt.getRefreshCount(claims)).thenReturn(1);
+        when(jwt.generateToken("ana@test.dev", loginAt, 2)).thenReturn("NEW-TOKEN");
 
         AuthResponse res = service.refresh(claims);
 
@@ -76,6 +79,18 @@ class AuthServiceRefreshTest {
 
         assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
         verify(revocation, never()).revoke(claims);
-        verify(jwt, never()).generateToken(anyString(), anyLong());
+        verify(jwt, never()).generateToken(anyString(), anyLong(), anyInt());
+    }
+
+    @Test
+    void refusesTheFourthRenewalOfTheSameSession() {
+        when(jwt.getAuthTime(claims)).thenReturn(Instant.now().getEpochSecond() - 60);
+        when(jwt.getRefreshCount(claims)).thenReturn(3); // ya renovó 3 veces
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.refresh(claims));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
+        verify(revocation, never()).revoke(claims);
+        verify(jwt, never()).generateToken(anyString(), anyLong(), anyInt());
     }
 }

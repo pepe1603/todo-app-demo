@@ -23,6 +23,12 @@ class JwtUtilsTest {
     }
 
     @Test
+    void refreshCountTravelsInTheTokenAndStartsAtZero() {
+        assertEquals(0, jwt.getRefreshCount(jwt.parse(jwt.generateToken("ana@test.dev"))));
+        assertEquals(2, jwt.getRefreshCount(jwt.parse(jwt.generateToken("ana@test.dev", 1_700_000_000L, 2))));
+    }
+
+    @Test
     void defaultsAuthTimeToNowOnLogin() {
         Claims claims = jwt.parse(jwt.generateToken("ana@test.dev"));
         assertEquals(claims.getIssuedAt().toInstant().getEpochSecond(), jwt.getAuthTime(claims), 2);
