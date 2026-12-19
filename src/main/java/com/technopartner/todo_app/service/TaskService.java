@@ -13,6 +13,7 @@ import com.technopartner.todo_app.repository.TaskRepository;
 import com.technopartner.todo_app.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -25,7 +26,6 @@ public class TaskService {
     private final TaskRepository taskRepository;
     private final UserRepository userRepository;
     
-    // Sin @CacheEvict para evitar errores de serialización
     public TaskResponse createTask(TaskRequest request, String userEmail) {
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> ApiException.notFound("Usuario no encontrado"));
@@ -63,6 +63,7 @@ public class TaskService {
         return toResponse(taskRepository.save(task));
     }
     
+    @Transactional
     public TaskResponse changeStatus(Long taskId, TaskStatus newStatus, String userEmail) {
         Task task = getTaskForUser(taskId, userEmail);
         
@@ -130,12 +131,6 @@ public class TaskService {
         long cancelled = taskRepository.countByUserIdAndStatus(userId, TaskStatus.CANCELLED);
         
         long overdue = taskRepository.countByUserIdAndStatusAndDueDateBefore(
-                userId, TaskStatus.COMPLETED, LocalDateTime.now());
-        overdue += taskRepository.countByUserIdAndStatusAndDueDateBefore(
-                userId, TaskStatus.PENDING, LocalDateTime.now());
-        
-        long notCompleted = pending + inProgress;
-        long overdueFinal = taskRepository.countByUserIdAndStatusAndDueDateBefore(
                 userId, TaskStatus.PENDING, LocalDateTime.now())
                 + taskRepository.countByUserIdAndStatusAndDueDateBefore(
                 userId, TaskStatus.IN_PROGRESS, LocalDateTime.now());
@@ -148,7 +143,7 @@ public class TaskService {
                 .inProgress(inProgress)
                 .completed(completed)
                 .cancelled(cancelled)
-                .overdue(overdueFinal)
+                .overdue(overdue)
                 .completionRate(completionRate)
                 .build();
     }

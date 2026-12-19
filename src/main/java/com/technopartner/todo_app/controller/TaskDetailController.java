@@ -2,6 +2,7 @@ package com.technopartner.todo_app.controller;
 
 import com.technopartner.todo_app.entity.TaskDetailView;
 import com.technopartner.todo_app.enums.TaskStatus;
+import com.technopartner.todo_app.exception.ApiException;
 import com.technopartner.todo_app.repository.TaskDetailViewRepository;
 import com.technopartner.todo_app.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +23,7 @@ public class TaskDetailController {
     @GetMapping
     public ResponseEntity<List<TaskDetailView>> getAllTaskDetails(Authentication auth) {
         Long userId = userRepository.findByEmail(auth.getName())
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado"))
+                .orElseThrow(() -> ApiException.notFound("Usuario no encontrado"))
                 .getId();
         
         return ResponseEntity.ok(taskDetailRepository.findByUserId(userId));
@@ -34,7 +35,7 @@ public class TaskDetailController {
             Authentication auth) {
         
         Long userId = userRepository.findByEmail(auth.getName())
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado"))
+                .orElseThrow(() -> ApiException.notFound("Usuario no encontrado"))
                 .getId();
         
         return ResponseEntity.ok(taskDetailRepository.findByUserIdAndStatus(userId, status));
@@ -43,7 +44,7 @@ public class TaskDetailController {
     @GetMapping("/overdue")
     public ResponseEntity<List<TaskDetailView>> getOverdueTasks(Authentication auth) {
         Long userId = userRepository.findByEmail(auth.getName())
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado"))
+                .orElseThrow(() -> ApiException.notFound("Usuario no encontrado"))
                 .getId();
         
         return ResponseEntity.ok(taskDetailRepository.findOverdueByUserId(userId));
