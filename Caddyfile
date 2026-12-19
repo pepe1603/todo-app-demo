@@ -1,6 +1,6 @@
 # Caddy obtiene y renueva el certificado TLS (Let's Encrypt) solo, si el DNS
-# de api.pepe1603-dev.com apunta a la IP del VPS y los puertos 80/443 estan abiertos.
-api.pepe1603-dev.com {
+# de API_DOMAIN (variable del .env) apunta a la IP del VPS y los puertos 80/443 estan abiertos.
+{$API_DOMAIN} {
     reverse_proxy api:9090 {
         # La API usa esta cabecera como IP del cliente (rate limit). Se fija aqui a la IP real de la
         # conexion para que un cliente no pueda inventarla enviando su propio X-Forwarded-For.

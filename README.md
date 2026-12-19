@@ -34,12 +34,12 @@ en un `.env` (en esta carpeta o en la superior) o en el entorno, y apunta `URL_D
 ## Producción (VPS con Docker)
 `docker-compose.yml` levanta **Caddy (TLS) + API + PostgreSQL + Redis** en una red interna. Solo Caddy publica puertos (80/443).
 
-1. DNS: registro A de `api.pepe1603-dev.com` hacia el VPS. Firewall: solo 22, 80 y 443 (**nunca el 9090**: la API toma la IP del cliente de `X-Forwarded-For`).
+1. DNS: registro A de tu dominio de la API (el valor de `API_DOMAIN`) hacia el VPS. Firewall: solo 22, 80 y 443 (**nunca el 9090**: la API toma la IP del cliente de `X-Forwarded-For`).
 2. Instala Docker con el plugin compose y clona este repo.
-3. `cp .env.example .env` y rellena **todos** los valores (contraseñas de Postgres y Redis, `JWT_SECRET` con `openssl rand -base64 48`,
+3. `cp .env.example .env` y rellena **todos** los valores (`API_DOMAIN`, contraseñas de Postgres y Redis, `JWT_SECRET` con `openssl rand -base64 48`,
    `MAIL_*`, `CORS_ALLOWED_ORIGINS` con el dominio de Vercel). Si falta una contraseña, `docker compose` se detiene y lo dice.
 4. `docker compose up -d --build`
-5. Comprueba: `docker compose ps` (todo *healthy*) y `curl https://api.pepe1603-dev.com/actuator/health`.
+5. Comprueba: `docker compose ps` (todo *healthy*) y `curl https://<API_DOMAIN>/actuator/health`.
 
 Actualizar: `git pull && docker compose up -d --build`. Logs: `docker compose logs -f api`.
 Copia de seguridad: `docker compose exec postgres pg_dump -U <POSTGRES_USER> <POSTGRES_DB> > backup.sql`.
