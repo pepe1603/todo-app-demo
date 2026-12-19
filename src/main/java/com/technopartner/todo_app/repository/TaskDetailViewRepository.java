@@ -19,6 +19,5 @@ public interface TaskDetailViewRepository extends JpaRepository<TaskDetailView, 
     
     @Query("SELECT t FROM TaskDetailView t WHERE t.userId = :userId AND t.isOverdue = true")
     List<TaskDetailView> findOverdueByUserId(@Param("userId") Long userId);
-    
-    List<TaskDetailView> findAll();
+
 }
