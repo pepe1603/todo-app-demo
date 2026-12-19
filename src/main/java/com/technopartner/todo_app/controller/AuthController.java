@@ -80,7 +80,10 @@ public class AuthController {
     }
     
     @PostMapping("/verify-reset-code")
-    public ResponseEntity<PasswordResetResponse> verifyResetCode(@Valid @RequestBody VerifyResetCodeRequest request) {
+    public ResponseEntity<PasswordResetResponse> verifyResetCode(
+            @Valid @RequestBody VerifyResetCodeRequest request, HttpServletRequest http) {
+        // El código de 8 caracteres no se puede adivinar a ritmo humano, pero sí a ritmo de script.
+        rateLimiter.hit("reset-code:" + http.getRemoteAddr(), 10, Duration.ofMinutes(15));
         return ResponseEntity.ok(authService.verifyResetCode(request.getCode()));
     }
     
