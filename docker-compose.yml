@@ -1,5 +1,6 @@
-# Produccion en el VPS: Caddy (TLS), la API, Postgres y Redis en una red interna.
-# Solo Caddy publica puertos (80/443). Todo se configura en .env (copia .env.example).
+# Produccion en el VPS: la API, Postgres y Redis en una red interna.
+# La API solo se publica en 127.0.0.1:9090; el proxy inverso del VPS (TLS) apunta ahi.
+# Todo se configura en .env (copia .env.example).
 # Uso:  docker compose up -d --build
 services:
   postgres:
@@ -53,8 +54,8 @@ services:
       REDIS_SSL_ENABLED: "false"
       # Swagger apagado en produccion; para activarlo pon SPRINGDOC_ENABLED=true en .env.
       SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
-    expose:
-      - "9090"          # solo visible dentro de la red interna, no se publica al exterior
+    ports:
+      - "127.0.0.1:9090:9090"   # solo el propio VPS (tu proxy inverso); nunca 0.0.0.0
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -67,29 +68,9 @@ services:
     networks:
       - internal
 
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    environment:
-      API_DOMAIN: ${API_DOMAIN:?falta API_DOMAIN en .env}   # dominio de la API, p. ej. api.tu-dominio.com
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      api:
-        condition: service_healthy   # Caddy arranca cuando la API ya responde /actuator/health
-    networks:
-      - internal
-
 networks:
   internal:
 
 volumes:
   postgres_data:
   redis_data:
-  caddy_data:
-  caddy_config:

@@ -32,21 +32,22 @@ en un `.env` (en esta carpeta o en la superior) o en el entorno, y apunta `URL_D
 ```
 
 ## Producción (VPS con Docker)
-`docker-compose.yml` levanta **Caddy (TLS) + API + PostgreSQL + Redis** en una red interna. Solo Caddy publica puertos (80/443).
+`docker-compose.yml` levanta **API + PostgreSQL + Redis** en una red interna. La API solo se publica en `127.0.0.1:9090`;
+el TLS lo hace el proxy inverso que ya tengas en el VPS.
 
-1. DNS: registro A de tu dominio de la API (el valor de `API_DOMAIN`) hacia el VPS. Firewall: solo 22, 80 y 443 (**nunca el 9090**: la API toma la IP del cliente de `X-Forwarded-For`).
-2. Instala Docker con el plugin compose y clona este repo.
-3. `cp .env.example .env` y rellena **todos** los valores (`API_DOMAIN`, contraseñas de Postgres y Redis, `JWT_SECRET` con `openssl rand -base64 48`,
+1. Instala Docker con el plugin compose y clona este repo.
+2. `cp .env.example .env` y rellena **todos** los valores (contraseñas de Postgres y Redis, `JWT_SECRET` con `openssl rand -base64 48`,
    `MAIL_*`, `CORS_ALLOWED_ORIGINS` con el dominio de Vercel). Si falta una contraseña, `docker compose` se detiene y lo dice.
-4. `docker compose up -d --build`
-5. Comprueba: `docker compose ps` (todo *healthy*) y `curl https://<API_DOMAIN>/actuator/health`.
+3. `docker compose up -d --build`
+4. En tu proxy inverso, apunta el dominio de la API a `127.0.0.1:9090` y que envíe `X-Forwarded-For` con la IP real del cliente
+   (la API la usa para los límites de intentos). Firewall: **nunca abras el 9090 al exterior**.
+5. Comprueba: `docker compose ps` (todo *healthy*) y `curl https://<tu-dominio-api>/actuator/health`.
 
 Actualizar: `git pull && docker compose up -d --build`. Logs: `docker compose logs -f api`.
 Copia de seguridad: `docker compose exec postgres pg_dump -U <POSTGRES_USER> <POSTGRES_DB> > backup.sql`.
 
 **Usuarios dentro de los contenedores:** la API corre como el usuario `app` (uid 10001), con `no-new-privileges` y sin capabilities.
 Postgres y Redis arrancan como root solo para preparar sus volúmenes y pasan enseguida a los usuarios `postgres` y `redis`.
-Caddy usa la imagen oficial, que corre como root porque escucha en 80/443; es el único contenedor expuesto a Internet.
 Comprobación: `docker compose exec api id` y `docker compose top`.
 
 ## Seguridad en breve
