@@ -55,11 +55,20 @@ class OtpServiceLockoutTest {
     }
 
     @Test
-    void newCodeResetsAttempts() {
+    void askingForANewCodeDoesNotGiveMoreAttempts() {
         String first = service.generateOtp("ana@test.dev");
         for (int i = 0; i < 3; i++) service.validateOtp("ana@test.dev", first.equals("000000") ? "111111" : "000000");
 
+        // Reenviar tras el bloqueo no sirve: ni el código nuevo, aunque sea el correcto, se acepta.
         String second = service.generateOtp("ana@test.dev");
-        assertTrue(service.validateOtp("ana@test.dev", second));
+        assertFalse(service.validateOtp("ana@test.dev", second));
+    }
+
+    @Test
+    void aSuccessfulVerificationClearsTheCounter() {
+        String otp = service.generateOtp("ana@test.dev");
+        service.validateOtp("ana@test.dev", otp.equals("000000") ? "111111" : "000000");
+        assertTrue(service.validateOtp("ana@test.dev", otp));
+        assertTrue(service.getRemainingAttempts("ana@test.dev") == 3);
     }
 }

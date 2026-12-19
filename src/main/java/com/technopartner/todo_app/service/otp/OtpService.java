@@ -35,8 +35,8 @@ public class OtpService {
         String otpKey = OTP_KEY_PREFIX + email;
         
         redisTemplate.opsForValue().set(otpKey, otp, expirationMinutes, TimeUnit.MINUTES);
-        // Un código nuevo empieza con el contador de intentos en cero.
-        redisTemplate.delete(ATTEMPTS_KEY_PREFIX + email);
+        // El contador NO se reinicia: si se hiciera, pedir un código nuevo daría 3 intentos más cada vez
+        // y el bloqueo se podría evadir en bucle. Caduca solo (ver incrementAttempts).
         
         log.info("OTP generado para {} - expira en {} minutos", email, expirationMinutes);
         

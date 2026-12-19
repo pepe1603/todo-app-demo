@@ -33,6 +33,7 @@ public class AuthController {
     
     @PostMapping("/verify")
     public ResponseEntity<AuthResponse> verify(@Valid @RequestBody VerifyOtpRequest request) {
+        rateLimiter.hit("verify:" + request.getEmail().trim().toLowerCase(), 10, Duration.ofMinutes(15));
         return ResponseEntity.ok(authService.verifyOtp(request));
     }
     
@@ -58,6 +59,7 @@ public class AuthController {
 
     @PostMapping("/resend-otp")
     public ResponseEntity<String> resendOtp(@Valid @RequestBody EmailRequest email) {
+        rateLimiter.hit("resend:" + email.getEmail().trim().toLowerCase(), 3, Duration.ofHours(1));
         authService.resendOtp(email.getEmail());
         return ResponseEntity.ok("Código OTP enviado");
     }
