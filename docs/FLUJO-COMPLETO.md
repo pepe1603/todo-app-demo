@@ -17,7 +17,7 @@ Este documento muestra **una ejecución real** de la API de tareas (To-Do) con u
 
 1. **Registro:** existe en PostgreSQL con `is_verified = false`. No puede iniciar sesión.
 2. **Verificación:** al enviar el OTP correcto pasa a `is_verified = true` y recibe su primer JWT.
-3. **Uso normal:** login → JWT de 15 minutos → peticiones con `Authorization: Bearer`.
+3. **Uso normal:** login → JWT de 15 minutos → peticiones con `Authorization: Bearer`. Antes de que venza se puede renovar con `POST /api/auth/refresh` (máximo 3 renovaciones y 8 horas de sesión en total).
 
 ## Estados de una tarea
 
@@ -69,14 +69,14 @@ sequenceDiagram
 
 ## a) REGISTRO ana@test.dev
 
-**Qué pasa:** la API recibe nombre, email y contraseña. Máximo 5 registros por IP y hora (`RateLimiter`, claves `rl:register:…` en Redis). La respuesta es la misma si el email ya existía, para no revelar quién está registrado. Guarda al usuario con `is_verified = false` y la contraseña **cifrada con BCrypt** (el prefijo `$2a$10$` lo delata; nunca se guarda en claro). Genera un código de 6 dígitos y lo guarda en **Redis** con una vida de 5 minutos (`ttl=299s`). Luego envía el correo.
+**Qué pasa:** la API recibe nombre, email y contraseña. Máximo 5 registros por IP y hora (`RateLimiter`, claves `rl:register:…` en Redis). La respuesta es la misma (y ya no incluye `userId`) exista o no el email, para no revelar quién está registrado. Guarda al usuario con `is_verified = false` y la contraseña **cifrada con BCrypt** (el prefijo `$2a$10$` lo delata; nunca se guarda en claro). Genera un código de 6 dígitos y lo guarda en **Redis** con una vida de 5 minutos (`ttl=299s`). Luego envía el correo.
 
 **Quién lo atiende:** `AuthController.register` → `AuthService.register` → `UserRepository.save` (PostgreSQL) + `OtpService.generateOtp` (Redis) + `OtpEmailService.sendOtpEmail` (SMTP).
 
 ```text
 $ curl -i -X POST http://localhost:9090/api/auth/register -H 'Content-Type: application/json' -d '{"fullName": "Ana Pérez", "email": "ana@test.dev", "password": "Secreto123"}'
 HTTP 200
-{"message":"Si el email es válido, recibirás un código de verificación para activar tu cuenta.","userId":8,"email":"ana@test.dev"}
+{"message":"Si el email es válido, recibirás un código de verificación para activar tu cuenta.","email":"ana@test.dev"}
 PG> select id,email,is_verified,verified_at,created_at,left(password,7) as pw_prefix from users
      {'id': 8, 'email': 'ana@test.dev', 'is_verified': False, 'verified_at': None, 'created_at': datetime.datetime(2026, 12, 18, 8, 32, 51, 168740), 'pw_prefix': '$2a$10$'}
 REDIS> SCAN *
@@ -100,7 +100,7 @@ OTP leído: 950463
 
 **Qué pasa:** se envía el código. Si coincide con el de Redis, el usuario pasa a `is_verified = true` (con fecha en `verified_at`), el código se borra de Redis (un solo uso) y la API entrega un **JWT**.
 
-**Quién lo atiende:** `AuthController.verify` → `AuthService.verifyOtp` → `OtpService.validateOtp` (máximo 3 intentos: al tercer fallo el código se borra y hay que pedir uno nuevo) → `JwtUtils.generateToken`.
+**Quién lo atiende:** `AuthController.verify` → `AuthService.verifyOtp` → `OtpService.validateOtp` (máximo 3 intentos: al tercer fallo el código se borra y hay que pedir uno nuevo; el contador **no se reinicia al reenviar el código**, caduca solo). Además `/verify` admite 10 peticiones por 15 min por email y `/resend-otp` 3 por hora por email → `JwtUtils.generateToken`.
 
 ```text
 $ curl -i -X POST http://localhost:9090/api/auth/verify -H 'Content-Type: application/json' -d '{"email": "ana@test.dev", "otp": "950463"}'
@@ -129,7 +129,7 @@ HTTP 200
 
 ## e) CREAR 2 TAREAS
 
-**Qué pasa:** cada petición lleva `Authorization: Bearer <JWT>`. `JwtAuthenticationFilter` valida la firma y la caducidad (15 min) y deja al usuario identificado. La tarea se guarda en PostgreSQL ligada al `user_id` del dueño, con estado inicial `PENDING`.
+**Qué pasa:** cada petición lleva `Authorization: Bearer <JWT>`. `JwtAuthenticationFilter` valida la firma y la caducidad (15 min, renovable con `/api/auth/refresh`) y deja al usuario identificado. La tarea se guarda en PostgreSQL ligada al `user_id` del dueño, con estado inicial `PENDING`.
 
 **Quién lo atiende:** `TaskController.createTask` → `TaskService.createTask` → `TaskRepository`.
 
@@ -259,7 +259,7 @@ HTTP 200
 
 ## k) SIN TOKEN
 
-**Qué pasa:** sin token, o con un token falso, la API responde **401** antes de llegar a ningún controlador. `SecurityConfig` exige autenticación en todo salvo `/api/auth/**`, Swagger y `/actuator/health`.
+**Qué pasa:** sin token, o con un token falso o caducado, la API responde **401** con un JSON `{"status":401,"message":"..."}` antes de llegar a ningún controlador. `SecurityConfig` exige autenticación en todo salvo `/api/auth/**` (excepto `/api/auth/refresh`, que sí exige estar autenticado), Swagger y `/actuator/health`.
 
 ```text
 $ curl -i -X GET http://localhost:9090/api/tasks
@@ -274,8 +274,8 @@ HTTP 401
 ## l) RECUPERAR CONTRASEÑA
 
 **Qué pasa:** es un flujo de tres pasos con una pieza clave de seguridad.
-1. `forgot-password`: guarda en Redis el código de 8 caracteres (`reset:code:…`, 15 min) y un marcador anti-spam (`reset:rate:…`). La respuesta es la misma exista o no el email, para no revelar quién está registrado.
-2. `verify-reset-code`: canjea el código (que se borra) por un **`resetToken`** aleatorio de un solo uso (`reset:token:…`, 10 min).
+1. `forgot-password`: responde siempre el mismo mensaje y guarda en Redis el código de 8 caracteres (`reset:code:…`, 15 min) y un marcador anti-spam (`reset:rate:…`). La respuesta es la misma exista o no el email, para no revelar quién está registrado.
+2. `verify-reset-code` (máximo 10 intentos por 15 min por IP): canjea el código (que se borra) por un **`resetToken`** aleatorio de un solo uso (`reset:token:…`, 10 min).
 3. `reset-password`: exige ese `resetToken`, lo consume y cambia la contraseña.
 
 Reusar el mismo `resetToken` devuelve "Token inválido o expirado", y la contraseña vieja deja de funcionar.
@@ -366,8 +366,9 @@ sequenceDiagram
 
 - **Logout real:** `POST /api/auth/logout` guarda el identificador (`jti`) del JWT en Redis hasta que caduque; ese token deja de valer al instante.
 - **Cambio de contraseña:** al completar `reset-password`, todos los JWT emitidos antes dejan de valer (`jwt:valid-after:{email}` en Redis).
-- **Límite de intentos:** login y registro devuelven 429 si se abusa. Detrás de Caddy se usa la IP real del cliente (`X-Forwarded-For`).
-- **No se implementó refresh token:** los JWT duran 15 minutos y, con logout y revocación, el riesgo de un token robado queda acotado.
+- **Renovación de sesión:** `POST /api/auth/refresh` (requiere estar autenticado) emite un JWT nuevo y revoca el anterior. El JWT lleva `jti` (identificador), `auth_time` (momento del login) y `refresh_count` (renovaciones hechas). Máximo `JWT_MAX_REFRESHES=3` renovaciones por sesión y `JWT_MAX_SESSION_HOURS=8` horas desde el login; al superarlos responde 401 y hay que volver a iniciar sesión.
+- **Límite de intentos:** devuelven 429 si se abusa: registro 5/hora por IP, login 5 por 15 min por IP+email, `/verify` 10 por 15 min por email, `/resend-otp` 3/hora por email y `/verify-reset-code` 10 por 15 min por IP. El refresh no tiene límite por hora, solo el tope de 3 por sesión. Detrás de Caddy se usa la IP real del cliente (`X-Forwarded-For`).
+- **Contraseñas:** entre 6 y 72 caracteres (y máximo 72 bytes, el límite de BCrypt).
 
 ## Problemas de seguridad que se encontraron y corrigieron al preparar este ejemplo
 
@@ -383,3 +384,7 @@ sequenceDiagram
 - **JWT robado válido tras cambiar la contraseña o salir:** ahora se revoca.
 - **El filtro JWT ocultaba los errores:** ahora los registra (sin imprimir el token).
 - **`JWT_SECRET` con valor por defecto** (`your-secret-key-here`): ahora es obligatorio.
+- **Intentos del OTP evadibles:** reenviar el código reiniciaba el contador, permitiendo adivinarlo sin fin; ahora el contador no se reinicia. Además `/verify`, `/resend-otp` y `/verify-reset-code` tienen rate limit.
+- **Enumeración por registro y por "olvidé mi contraseña":** `/register` ya no devuelve `userId` y responde igual exista o no el email; `/forgot-password` siempre da el mismo mensaje.
+- **Contraseñas sin máximo:** BCrypt solo usa 72 bytes; ahora se limita a 72.
+- **Sesión sin tope:** la renovación del token está limitada a 3 veces y 8 horas por sesión.

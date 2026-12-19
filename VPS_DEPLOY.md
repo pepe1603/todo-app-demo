@@ -1,169 +1,134 @@
-# Guía de Despliegue en VPS (Hostinger)
+# Guía de despliegue en producción
 
-## Requisitos Previos
-- VPS con Ubuntu 20.04+ o Debian
-- Acceso SSH (PuTTY o terminal)
-- Docker instalado en el VPS
+## Cómo queda todo conectado
 
----
-
-## Paso 1: Conectar al VPS por SSH
-
-```bash
-ssh root@tu_ip_vps
+```text
+Navegador -> Vercel (web Angular, estática)
+          -> https://api.pepe1603-dev.com
+             -> Caddy (VPS, TLS automático, puertos 80/443)
+                -> contenedor api (solo `expose 9090`, red interna de Docker)
+                   -> Aiven PostgreSQL (sslmode=require)
+                   -> Upstash Redis (TLS)
+                   -> Resend (SMTP)
 ```
 
+Los archivos que lo definen están en `api/`: `docker-compose.yml` (servicios `api` y `caddy`), `Caddyfile` y `Dockerfile`.
+
+> **Aviso:** Docker NO se ha probado en la máquina de desarrollo (allí no hay Docker). La primera vez que despliegues, revisa los logs con atención (`docker compose logs -f api`).
+
 ---
 
-## Paso 2: Instalar Docker (si no lo tienes)
+## Requisitos previos
+
+- Un VPS con Ubuntu o Debian y acceso SSH.
+- Un dominio (aquí `pepe1603-dev.com`) donde puedas crear un registro DNS.
+- Base de datos PostgreSQL **ya creada** en Aiven (Flyway crea las tablas, pero no la base de datos).
+- Cuenta de Upstash (Redis) y de Resend (correo con un dominio verificado).
+
+---
+
+## Paso 1: DNS
+
+Crea un registro **A** de `api.pepe1603-dev.com` apuntando a la IP pública del VPS. Caddy necesita que el DNS ya apunte allí para conseguir el certificado.
+
+## Paso 2: Firewall (solo 22, 80 y 443)
 
 ```bash
-# Actualizar paquetes
+ufw allow 22
+ufw allow 80
+ufw allow 443
+ufw enable
+```
+
+**No abras nunca el puerto 9090.** La API usa la IP del cliente para los límites de intentos (rate limit). Caddy fija esa IP real en `X-Forwarded-For`; si el 9090 estuviera publicado, un cliente podría falsificar su IP y saltarse los límites. Por eso el compose solo hace `expose` (red interna), no `ports`.
+
+## Paso 3: Instalar Docker y el plugin compose
+
+```bash
 apt update && apt upgrade -y
-
-# Instalar Docker
 curl -fsSL https://get.docker.com | sh
-
-# Habilitar Docker al iniciar
 systemctl enable docker
-
-# Verificar instalación
 docker --version
+docker compose version
 ```
 
----
-
-## Paso 3: Clonar el proyecto
+## Paso 4: Clonar el repo de la api
 
 ```bash
-# Instalar git si no lo tienes
 apt install -y git
-
-# Clonar el repositorio
-git clone https://github.com/pepe1603/todo-app-demo.git
-cd todo-app-demo
+git clone <URL_DEL_REPO_DE_LA_API> api
+cd api
 ```
 
----
+## Paso 5: Configurar el `.env`
 
-## Paso 4: Configurar variables de entorno
-
-Crea un archivo `.env`:
 ```bash
+cp .env.example .env
 nano .env
 ```
 
-Pega esto (reemplaza los valores con los tuyos):
-```env
-URL_DATABASE_POSTGRESQL=jdbc:postgresql://TU_HOST:TU_PORT/TU_DB?ssl=require
-DB_USERNAME=TU_USUARIO
-DB_PASSWORD=TU_PASSWORD
+Variables que debes rellenar (los nombres vienen de `.env.example` y `src/main/resources/application.yaml`):
 
-MAIL_HOST=smtp.resend.com
-MAIL_PORT=587
-MAIL_USERNAME=resend
-MAIL_PASSWORD=TU_API_KEY
-MAIL_FROM=onboarding@resend.dev
+| Variable | Qué poner |
+|----------|-----------|
+| `URL_DATABASE_POSTGRESQL` | `jdbc:postgresql://HOST:PUERTO/NOMBRE_BD?sslmode=require` (la base debe existir ya en Aiven) |
+| `DB_USERNAME`, `DB_PASSWORD` | Credenciales de Aiven |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_USER`, `REDIS_PASSWORD` | Datos de Upstash |
+| `REDIS_SSL_ENABLED` | `true` |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_STARTTLS`, `MAIL_AUTH` | `smtp.resend.com`, `587`, `true`, `true` |
+| `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | `resend`, tu API key de Resend, remitente de un dominio verificado |
+| `JWT_SECRET` | Obligatorio. Genéralo con `openssl rand -base64 48` (se recomienda al menos 64 bytes para HS512; si tu valor es más corto, genera uno más largo) |
+| `JWT_ACCESS_TOKEN_EXPIRATION` | Milisegundos de vida de cada token (`900000` = 15 min) |
+| `JWT_MAX_SESSION_HOURS` | Duración máxima de una sesión desde el login (por defecto `8`) |
+| `JWT_MAX_REFRESHES` | Renovaciones de token permitidas por sesión (por defecto `3`) |
+| `CORS_ALLOWED_ORIGINS` | Dominio de Vercel, sin barra final (ver sección de Vercel) |
+| `SPRINGDOC_ENABLED` | `false` en producción. Si no lo pones, `docker-compose.yml` ya usa `false` por defecto |
 
-REDIS_HOST=TU_UPSTASH_HOST
-REDIS_PORT=6379
-REDIS_PASSWORD=TU_UPSTASH_PASSWORD
-REDIS_SSL_ENABLED=true
+Nunca subas el `.env` a Git.
 
-JWT_SECRET=TU_JWT_SECRET
-JWT_ACCESS_TOKEN_EXPIRATION=900000
+## Paso 6: Levantar
+
+```bash
+docker compose up -d --build
 ```
 
-Guarda: `Ctrl + O`, `Enter`, `Ctrl + X`
+## Paso 7: Verificar
+
+```bash
+docker compose ps
+curl https://api.pepe1603-dev.com/actuator/health
+```
+
+- `api` debe quedar en estado **healthy** (el `Dockerfile` tiene un `HEALTHCHECK` a `/actuator/health`; puede tardar hasta ~90 s en el arranque). Caddy no arranca hasta que la api esté healthy.
+- El `curl` debe responder `{"groups":["liveness","readiness"],"status":"UP"}`.
 
 ---
 
-## Paso 5: Construir y ejecutar
+## Operación diaria
 
-```bash
-# Construir la imagen
-docker build -t todo-app .
-
-# Ejecutar el contenedor
-docker run -d \
-  --name todo-app \
-  -p 9090:9090 \
-  --env-file .env \
-  todo-app
-```
+| Tarea | Comando |
+|-------|---------|
+| Actualizar | `git pull && docker compose up -d --build` |
+| Ver logs de la api | `docker compose logs -f api` |
+| Ver logs de Caddy | `docker compose logs -f caddy` |
+| Reiniciar la api (p. ej. tras editar `.env`) | `docker compose restart api` |
+| Parar todo | `docker compose down` |
 
 ---
 
-## Paso 6: Verificar que funciona
+## Web en Vercel
 
-```bash
-# Ver logs
-docker logs todo-app
-
-# Ver estado
-docker ps
-
-# Probar la API
-curl http://localhost:9090/api-docs
-```
+1. En Vercel, **importa el repo de la web** (`web`).
+2. No necesitas configurar nada a mano: `web/vercel.json` ya define el build (`npm run build`), la carpeta de salida (`dist/todo-app-web/browser`) y el rewrite a `index.html` (para que recargar `/tasks` no dé 404).
+3. Cuando Vercel te dé el dominio (por ejemplo `https://tu-portfolio.vercel.app`), añádelo a `CORS_ALLOWED_ORIGINS` en el `.env` del VPS (varios, separados por coma) y reinicia: `docker compose restart api`.
 
 ---
 
-## Configurar Nginx como Proxy Inverso (Opcional)
+## Problemas comunes
 
-Si quieres usar el puerto 80/443:
-
-```bash
-# Instalar Nginx
-apt install -y nginx
-
-# Crear configuración
-nano /etc/nginx/sites-available/todo-app
-```
-
-Pega esto:
-```nginx
-server {
-    listen 80;
-    server_name tu-dominio.com;
-
-    location / {
-        proxy_pass http://localhost:9090;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-}
-```
-
-```bash
-# Habilitar sitio
-ln -s /etc/nginx/sites-available/todo-app /etc/nginx/sites-enabled/
-
-# Reiniciar Nginx
-nginx -t && systemctl restart nginx
-```
-
----
-
-## Comandos Útiles
-
-| Comando | Descripción |
-|---------|-------------|
-| `docker stop todo-app` | Detener |
-| `docker start todo-app` | Iniciar |
-| `docker restart todo-app` | Reiniciar |
-| `docker logs -f todo-app` | Ver logs en tiempo real |
-| `docker rm -f todo-app` | Eliminar contenedor |
-
----
-
-## Firewall (Opcional)
-
-```bash
-# Abrir puertos
-ufw allow 22    # SSH
-ufw allow 80   # HTTP
-ufw allow 443  # HTTPS
-ufw allow 9090 # API
-ufw enable
-```
+- **Error de CORS en el navegador:** el dominio de Vercel no está en `CORS_ALLOWED_ORIGINS`, o lleva barra final, o no reiniciaste la api tras cambiarlo.
+- **Caddy no consigue el certificado:** el registro A todavía no apunta al VPS, o los puertos 80/443 están cerrados. Mira `docker compose logs caddy`.
+- **`database "..." does not exist`:** la base de la URL no existe en Aiven. Créala (Flyway no la crea) o corrige el nombre en `URL_DATABASE_POSTGRESQL`.
+- **La api no arranca por `JWT_SECRET`:** está vacío o falta; es obligatorio (no tiene valor por defecto).
+- **`api` queda `unhealthy` o Caddy no arranca:** revisa `docker compose logs api` (credenciales de BD/Redis, SSL, variables faltantes).
+- **429 "Demasiados intentos":** es el rate limit funcionando; espera a que caduque la ventana.
