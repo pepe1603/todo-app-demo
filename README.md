@@ -44,9 +44,10 @@ en un `.env` (en esta carpeta o en la superior) o en el entorno, y apunta `URL_D
 Actualizar: `git pull && docker compose up -d --build`. Logs: `docker compose logs -f api`.
 Copia de seguridad: `docker compose exec postgres pg_dump -U <POSTGRES_USER> <POSTGRES_DB> > backup.sql`.
 
-**Ningún contenedor ejecuta su proceso principal como root.** La API usa el usuario `app` (uid 10001), con `no-new-privileges` y sin capabilities;
+**Usuarios dentro de los contenedores:** la API corre como el usuario `app` (uid 10001), con `no-new-privileges` y sin capabilities.
 Postgres y Redis arrancan como root solo para preparar sus volúmenes y pasan enseguida a los usuarios `postgres` y `redis`.
-Comprobación: `docker compose exec api id` y `docker compose top postgres redis`.
+Caddy usa la imagen oficial, que corre como root porque escucha en 80/443; es el único contenedor expuesto a Internet.
+Comprobación: `docker compose exec api id` y `docker compose top`.
 
 ## Seguridad en breve
 Contraseñas con BCrypt (6–72 caracteres) · JWT con `jti`, renovación limitada y revocación en Redis · límites de intentos
