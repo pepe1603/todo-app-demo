@@ -4,9 +4,9 @@ spring:
   config:
     import: optional:file:./.env[.properties],optional:file:../.env[.properties]
   datasource:
-    url: ${URL_DATABASE_POSTGRESQL:jdbc:postgresql://localhost:5432/todolist}
-    username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:postgres}
+    url: ${URL_DATABASE_POSTGRESQL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:

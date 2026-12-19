@@ -1,16 +1,69 @@
-# Produccion en el VPS: la API y Caddy (TLS automatico). Postgres (Aiven), Redis (Upstash)
-# y correo (Resend) son servicios externos configurados en .env.
+# Produccion en el VPS: Caddy (TLS), la API, Postgres y Redis en una red interna.
+# Solo Caddy publica puertos (80/443). Todo se configura en .env (copia .env.example).
 # Uso:  docker compose up -d --build
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?falta POSTGRES_DB en .env}
+      POSTGRES_USER: ${POSTGRES_USER:?falta POSTGRES_USER en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD en .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # La contrasena va por variable de entorno (no en los argumentos, que se ven con `ps`).
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?falta REDIS_PASSWORD en .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}   # lo usa redis-cli en el healthcheck
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
   api:
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
-      # Swagger apagado en produccion; para activarlo pon SPRINGDOC_ENABLED=true en el .env del VPS.
+      # Lo que depende de los contenedores se fija aqui para que .env no pueda apuntar a otro sitio.
+      URL_DATABASE_POSTGRESQL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_USER: ""
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_SSL_ENABLED: "false"
+      # Swagger apagado en produccion; para activarlo pon SPRINGDOC_ENABLED=true en .env.
       SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
     expose:
       - "9090"          # solo visible dentro de la red interna, no se publica al exterior
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
       - internal
 
@@ -34,5 +87,7 @@ networks:
   internal:
 
 volumes:
+  postgres_data:
+  redis_data:
   caddy_data:
   caddy_config:
