@@ -69,9 +69,10 @@ public class AuthService {
             if (!existing.isVerified() && otpService.canRequestOtp(existing.getEmail())) {
                 otpEmailService.sendOtpEmail(existing.getEmail(), otpService.generateOtp(existing.getEmail()));
             }
-            return new RegisterResponse(REGISTER_MESSAGE, null, request.getEmail());
+            return new RegisterResponse(REGISTER_MESSAGE, request.getEmail());
         }
 
+        checkPasswordBytes(request.getPassword());
         User user = new User();
         user.setFullName(request.getFullName());
         user.setEmail(request.getEmail());
@@ -83,7 +84,7 @@ public class AuthService {
         String otp = otpService.generateOtp(user.getEmail());
         otpEmailService.sendOtpEmail(user.getEmail(), otp);
 
-        return new RegisterResponse(REGISTER_MESSAGE, user.getId(), user.getEmail());
+        return new RegisterResponse(REGISTER_MESSAGE, request.getEmail());
     }
 
     @Transactional
@@ -158,6 +159,13 @@ public class AuthService {
         return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getFullName());
     }
 
+    /** BCrypt solo admite 72 bytes: más de eso falla (500) en vez de dar un error claro. */
+    private void checkPasswordBytes(String password) {
+        if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw ApiException.badRequest("La contraseña es demasiado larga (máximo 72 bytes).");
+        }
+    }
+
     private String dummyHash() {
         if (dummyHash == null) {
             dummyHash = passwordEncoder.encode("relleno-para-igualar-tiempos");
@@ -176,10 +184,8 @@ public class AuthService {
 
         String rateKey = RESET_RATE_PREFIX + email;
         if (Boolean.TRUE.equals(redisTemplate.hasKey(rateKey))) {
-            Long ttl = redisTemplate.getExpire(rateKey, TimeUnit.MINUTES);
-            return new PasswordResetResponse(
-                    "Ya solicitaste un código de recuperación. Espera " + ttl + " minutos e intenta de nuevo.",
-                    false);
+            // Ya hay un código vivo: misma respuesta que siempre, para no distinguir cuentas verificadas.
+            return new PasswordResetResponse(genericMessage, true);
         }
 
         String code = generateResetCode();
@@ -205,6 +211,7 @@ public class AuthService {
     /** Paso 3: cambia la contraseña. El resetToken se consume: no se puede reutilizar. */
     @Transactional
     public PasswordResetResponse resetPassword(String resetToken, String newPassword) {
+        checkPasswordBytes(newPassword); // antes de gastar el token de un solo uso
         String email = redisTemplate.opsForValue().getAndDelete(RESET_TOKEN_PREFIX + resetToken);
         if (email == null) {
             return new PasswordResetResponse("Token inválido o expirado", false);

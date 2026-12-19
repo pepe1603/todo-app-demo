@@ -2,10 +2,10 @@ package com.technopartner.todo_app.service;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -37,6 +37,7 @@ class AuthServiceEnumerationTest {
     private PasswordEncoder encoder;
     private OtpService otp;
     private OtpEmailService mail;
+    private RedisTemplate<String, String> redis;
     private AuthService service;
 
     @SuppressWarnings("unchecked")
@@ -46,7 +47,8 @@ class AuthServiceEnumerationTest {
         encoder = mock(PasswordEncoder.class);
         otp = mock(OtpService.class);
         mail = mock(OtpEmailService.class);
-        service = new AuthService(users, encoder, mock(JwtUtils.class), otp, mail, mock(RedisTemplate.class), mock(com.technopartner.todo_app.security.TokenRevocationService.class));
+        redis = mock(RedisTemplate.class);
+        service = new AuthService(users, encoder, mock(JwtUtils.class), otp, mail, redis, mock(com.technopartner.todo_app.security.TokenRevocationService.class));
         when(encoder.encode(anyString())).thenReturn("HASH");
     }
 
@@ -74,8 +76,8 @@ class AuthServiceEnumerationTest {
 
         RegisterResponse res = service.register(register("ana@test.dev"));
 
-        assertNull(res.getUserId());
-        verify(users, never()).save(any());
+        assertEquals(service.register(register("nuevo@test.dev")).getMessage(), res.getMessage());
+        verify(users, never()).save(argThat(u -> "ana@test.dev".equals(u.getEmail())));
         verify(mail, never()).sendOtpEmail(anyString(), anyString());
     }
 
@@ -116,5 +118,30 @@ class AuthServiceEnumerationTest {
         when(users.findByEmail("nadie@test.dev")).thenReturn(Optional.empty());
         assertDoesNotThrow(() -> service.resendOtp("nadie@test.dev"));
         verify(mail, never()).sendOtpEmail(anyString(), anyString());
+    }
+
+    @Test
+    void forgotPasswordAnswersTheSameForUnknownAndForRecentlyRequestedAccounts() {
+        User verified = new User();
+        verified.setEmail("ana@test.dev");
+        verified.setVerified(true);
+        when(users.findByEmail("ana@test.dev")).thenReturn(Optional.of(verified));
+        when(users.findByEmail("nadie@test.dev")).thenReturn(Optional.empty());
+        when(redis.hasKey("reset:rate:ana@test.dev")).thenReturn(true); // ya pidió un código hace poco
+
+        var recent = service.requestPasswordReset("ana@test.dev");
+        var unknown = service.requestPasswordReset("nadie@test.dev");
+
+        assertEquals(unknown.getMessage(), recent.getMessage());
+        assertEquals(unknown.isSuccess(), recent.isSuccess());
+    }
+
+    @Test
+    void passwordsOver72BytesAreRejectedWithAClearError() {
+        RegisterRequest r = register("largo@test.dev");
+        r.setPassword("é".repeat(40)); // 40 caracteres pero 80 bytes
+        assertThrows(com.technopartner.todo_app.exception.ApiException.class, () -> service.register(r));
+        assertThrows(com.technopartner.todo_app.exception.ApiException.class,
+                () -> service.resetPassword("token", "é".repeat(40)));
     }
 }
