@@ -1,62 +1,69 @@
 package com.technopartner.todo_app.service.otp;
 
+import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.thymeleaf.TemplateEngine;
+import org.thymeleaf.context.Context;
+
+import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class OtpEmailService {
-    
+
     private final JavaMailSender mailSender;
-    
+    private final TemplateEngine templateEngine;
+
     @Value("${spring.mail.from:onboarding@resend.dev}")
     private String fromEmail;
-    
+
+    @Value("${app.name:TechnoPartner}")
+    private String appName;
+
     @Async
     public void sendOtpEmail(String email, String otp) {
-        try {
-            SimpleMailMessage message = new SimpleMailMessage();
-            message.setFrom(fromEmail);
-            message.setTo(email);
-            message.setSubject("Código de verificación - TechnoPartner");
-            message.setText(String.format(
-                "Tu código de verificación es: %s\n\n" +
-                "Este código expirará en 5 minutos.\n\n" +
-                "Si no solicitaste este código, por favor ignora este mensaje.",
-                otp
-            ));
-            
-            mailSender.send(message);
-            log.info("Email con OTP enviado a {}", email);
-        } catch (Exception e) {
-            log.error("Error al enviar email con OTP a {}: {}", email, e.getMessage());
-        }
+        send(email, "Código de verificación - " + appName, "Código de verificación",
+                "Usa este código para verificar tu cuenta. Expira en 5 minutos.", otp,
+                "Si no solicitaste este código, ignora este mensaje.");
     }
-    
+
     @Async
     public void sendPasswordResetEmail(String email, String resetToken) {
+        send(email, "Recuperación de contraseña - " + appName, "Recuperación de contraseña",
+                "Usa este código para recuperar tu contraseña. Expira en 15 minutos.", resetToken,
+                "Si no solicitaste este código, ignora este mensaje.");
+    }
+
+    /** Un solo HTML neutro (templates/email/mensaje.html); codigo y nota son opcionales. */
+    String render(String titulo, String mensaje, String codigo, String nota) {
+        Context ctx = new Context();
+        ctx.setVariable("app", appName);
+        ctx.setVariable("titulo", titulo);
+        ctx.setVariable("mensaje", mensaje);
+        ctx.setVariable("codigo", codigo);
+        ctx.setVariable("nota", nota);
+        return templateEngine.process("email/mensaje", ctx);
+    }
+
+    private void send(String to, String subject, String titulo, String mensaje, String codigo, String nota) {
         try {
-            SimpleMailMessage message = new SimpleMailMessage();
-            message.setFrom(fromEmail);
-            message.setTo(email);
-            message.setSubject("Recuperación de contraseña - TechnoPartner");
-            message.setText(String.format(
-                "Tu código de recuperación de contraseña es: %s\n\n" +
-                "Este código expirará en 15 minutos.\n\n" +
-                "Si no solicitaste este código, por favor ignora este mensaje.",
-                resetToken
-            ));
-            
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, StandardCharsets.UTF_8.name());
+            helper.setFrom(fromEmail);
+            helper.setTo(to);
+            helper.setSubject(subject);
+            helper.setText(render(titulo, mensaje, codigo, nota), true);
             mailSender.send(message);
-            log.info("Email de recuperación de contraseña enviado a {}", email);
+            log.info("Email '{}' enviado a {}", titulo, to);
         } catch (Exception e) {
-            log.error("Error al enviar email de recuperación a {}: {}", email, e.getMessage());
+            log.error("Error al enviar email '{}' a {}: {}", titulo, to, e.getMessage());
         }
     }
 }
