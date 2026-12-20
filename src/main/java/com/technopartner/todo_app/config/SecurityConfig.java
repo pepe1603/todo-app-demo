@@ -39,7 +39,7 @@ public class SecurityConfig {
             .csrf(AbstractHttpConfigurer::disable)
             .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/auth/refresh").authenticated()
+                .requestMatchers("/api/auth/refresh", "/api/auth/logout-all").authenticated()
                 .requestMatchers("/api/auth/**", "/swagger-ui/**", "/api-docs/**", "/v3/api-docs/**", "/actuator/health").permitAll()
                 .requestMatchers("/api/tasks/details/**").authenticated()
                 .anyRequest().authenticated()

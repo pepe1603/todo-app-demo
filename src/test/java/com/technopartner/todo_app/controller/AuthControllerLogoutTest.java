@@ -25,6 +25,7 @@ class AuthControllerLogoutTest {
     private JwtUtils jwt;
     private TokenRevocationService revocation;
     private OtpEmailService mail;
+    private RateLimiter limiter;
     private AuthController controller;
     private Claims claims;
 
@@ -33,7 +34,8 @@ class AuthControllerLogoutTest {
         jwt = mock(JwtUtils.class);
         revocation = mock(TokenRevocationService.class);
         mail = mock(OtpEmailService.class);
-        controller = new AuthController(mock(AuthService.class), mock(RateLimiter.class), jwt, revocation, mail);
+        limiter = mock(RateLimiter.class);
+        controller = new AuthController(mock(AuthService.class), limiter, jwt, revocation, mail);
         claims = mock(Claims.class);
         when(claims.getSubject()).thenReturn("ana@test.dev");
     }
@@ -64,5 +66,16 @@ class AuthControllerLogoutTest {
         assertEquals(204, controller.logout("Bearer MALO").getStatusCode().value());
         assertEquals(204, controller.logout(null).getStatusCode().value());
         verify(mail, never()).sendNotice(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void logoutAll_revocaTodoElTokenActualYAvisa() {
+        when(jwt.parse("T")).thenReturn(claims);
+
+        assertEquals(204, controller.logoutAll("Bearer T").getStatusCode().value());
+        verify(revocation).revokeAllFor("ana@test.dev");
+        verify(revocation).revoke(claims);
+        verify(limiter).hit(org.mockito.ArgumentMatchers.eq("logout-all:ana@test.dev"), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any());
+        verify(mail).sendNotice(org.mockito.ArgumentMatchers.eq("ana@test.dev"), anyString(), anyString());
     }
 }

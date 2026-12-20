@@ -63,6 +63,18 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
+    /** Cierra la sesión en todos los dispositivos (la ruta exige autenticación en SecurityConfig). */
+    @PostMapping("/logout-all")
+    public ResponseEntity<Void> logoutAll(@RequestHeader("Authorization") String authHeader) {
+        io.jsonwebtoken.Claims claims = jwtUtils.parse(authHeader.substring(7));
+        String email = claims.getSubject();
+        rateLimiter.hit("logout-all:" + email, 5, Duration.ofHours(1)); // cada llamada manda un correo
+        tokenRevocationService.revokeAllFor(email);
+        tokenRevocationService.revoke(claims); // iat tiene precisión de segundos: este token se revoca aparte
+        otpEmailService.sendNotice(email, "Sesiones cerradas", "Se cerró la sesión en todos tus dispositivos");
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/resend-otp")
     public ResponseEntity<String> resendOtp(@Valid @RequestBody EmailRequest email) {
         rateLimiter.hit("resend:" + email.getEmail().trim().toLowerCase(), 3, Duration.ofHours(1));
