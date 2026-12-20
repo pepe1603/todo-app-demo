@@ -123,7 +123,7 @@ public class AuthService {
         }
 
         String token = jwtUtils.generateToken(user.getEmail());
-        otpEmailService.sendNotice(user.getEmail(), "Inicio de sesión", "Se inició sesión en tu cuenta");
+        otpEmailService.sendLoginNotice(user.getEmail(), user.getFullName());
 
         return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getFullName());
     }

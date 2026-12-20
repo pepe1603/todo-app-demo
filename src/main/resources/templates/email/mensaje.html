@@ -3,32 +3,43 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title th:text="${titulo}">Título</title>
+  <title th:text="${app} + ' - ' + ${tipo}">App</title>
 </head>
 <body style="margin:0;padding:0;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#222;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:24px 0;">
+  <!-- Marco exterior: da el margen alrededor de la tarjeta y la centra -->
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;">
     <tr>
-      <td align="center">
+      <td align="center" style="padding:32px 16px;">
+        <!-- Tarjeta: borde redondeado y relleno interior -->
         <table role="presentation" width="480" cellpadding="0" cellspacing="0"
-               style="max-width:480px;width:100%;background:#ffffff;border-radius:8px;padding:32px;">
+               style="max-width:480px;width:100%;background:#ffffff;border:1px solid #e3e6ea;border-radius:16px;border-collapse:separate;">
           <tr>
-            <td style="font-size:14px;color:#666;" th:text="${app}">App</td>
-          </tr>
-          <tr>
-            <td style="font-size:20px;font-weight:bold;padding:12px 0;" th:text="${titulo}">Título</td>
-          </tr>
-          <tr>
-            <td style="font-size:15px;line-height:1.5;" th:text="${mensaje}">Mensaje</td>
-          </tr>
-          <tr th:if="${codigo != null}">
-            <td align="center" style="padding:24px 0;">
-              <span style="display:inline-block;font-size:28px;letter-spacing:6px;font-weight:bold;
-                           font-family:monospace;background:#f4f5f7;border-radius:6px;padding:12px 20px;"
-                    th:text="${codigo}">123456</span>
+            <td style="padding:32px;">
+              <p style="margin:0 0 20px 0;font-size:20px;font-weight:bold;color:#222;">
+                <span th:text="${app}">App</span>
+                <span style="display:inline-block;margin-left:8px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:bold;vertical-align:middle;"
+                      th:style="${alerta} ? 'display:inline-block;margin-left:8px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:bold;vertical-align:middle;background:#fdecea;color:#b91c1c;'
+                                          : 'display:inline-block;margin-left:8px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:bold;vertical-align:middle;background:#e8f0fe;color:#1a3c8f;'"
+                      th:text="${tipo}">Notificación</span>
+              </p>
+
+              <p th:if="${nombre != null}" style="margin:0 0 8px 0;font-size:15px;color:#444;" th:text="'Hola, ' + ${nombre}">Hola</p>
+
+              <h1 style="margin:0 0 12px 0;font-size:22px;line-height:1.3;color:#222;" th:text="${titulo}">Título</h1>
+
+              <p style="margin:0;font-size:15px;line-height:1.5;color:#333;" th:text="${mensaje}">Mensaje</p>
+
+              <p th:if="${codigo != null}" style="margin:24px 0;text-align:center;">
+                <span style="display:inline-block;font-size:28px;letter-spacing:6px;font-weight:bold;font-family:monospace;background:#f4f5f7;border-radius:8px;padding:12px 20px;"
+                      th:text="${codigo}">123456</span>
+              </p>
+
+              <p th:if="${frase != null}"
+                 style="margin:24px 0 0 0;padding:14px 16px;background:#f4f5f7;border-radius:10px;font-size:14px;line-height:1.5;color:#444;font-style:italic;"
+                 th:text="${frase}">Frase</p>
+
+              <p th:if="${nota != null}" style="margin:24px 0 0 0;font-size:13px;line-height:1.5;color:#666;" th:text="${nota}">Nota</p>
             </td>
-          </tr>
-          <tr th:if="${nota != null}">
-            <td style="font-size:13px;color:#666;" th:text="${nota}">Nota</td>
           </tr>
         </table>
       </td>

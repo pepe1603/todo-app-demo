@@ -13,6 +13,8 @@ import org.thymeleaf.context.Context;
 
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 import java.time.format.DateTimeFormatter;
 
 @Slf4j
@@ -22,6 +24,15 @@ public class OtpEmailService {
 
     private final JavaMailSender mailSender;
     private final TemplateEngine templateEngine;
+
+    static final String ALERTA = "Alerta";
+    static final String NOTIFICACION = "Notificación";
+    static final List<String> FRASES = List.of(
+            "Hoy es un buen día para avanzar un paso más.",
+            "Lo que haces hoy construye lo que logras mañana.",
+            "Pequeños avances, grandes resultados.",
+            "Organiza tu día y cumple tus metas.",
+            "Una tarea a la vez: así se llega lejos.");
 
     private static final DateTimeFormatter NOTICE_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z");
 
@@ -33,37 +44,50 @@ public class OtpEmailService {
 
     @Async
     public void sendOtpEmail(String email, String otp) {
-        send(email, "Código de verificación - " + appName, "Código de verificación",
+        send(email, "Código de verificación - " + appName, NOTIFICACION, "Código de verificación",
                 "Usa este código para verificar tu cuenta. Expira en 5 minutos.", otp,
-                "Si no solicitaste este código, ignora este mensaje.");
+                "Si no solicitaste este código, ignora este mensaje.", null, null);
     }
 
     @Async
     public void sendPasswordResetEmail(String email, String resetToken) {
-        send(email, "Recuperación de contraseña - " + appName, "Recuperación de contraseña",
+        send(email, "Recuperación de contraseña - " + appName, NOTIFICACION, "Recuperación de contraseña",
                 "Usa este código para recuperar tu contraseña. Expira en 15 minutos.", resetToken,
-                "Si no solicitaste este código, ignora este mensaje.");
+                "Si no solicitaste este código, ignora este mensaje.", null, null);
     }
 
     /** Aviso de seguridad (login, logout, cuenta creada) con fecha y hora; sin código. */
     @Async
     public void sendNotice(String email, String titulo, String mensaje) {
         String cuando = ZonedDateTime.now().format(NOTICE_DATE);
-        send(email, titulo + " - " + appName, titulo, mensaje + " (" + cuando + ")", null,
-                "Si no fuiste tú, cambia tu contraseña.");
+        send(email, titulo + " - " + appName, ALERTA, titulo, mensaje + " (" + cuando + ")", null,
+                "Si no fuiste tú, cambia tu contraseña.", null, null);
+    }
+
+    /** Aviso de inicio de sesión: saluda por el nombre y añade una frase motivadora. */
+    @Async
+    public void sendLoginNotice(String email, String fullName) {
+        String cuando = ZonedDateTime.now().format(NOTICE_DATE);
+        send(email, "Inicio de sesión - " + appName, ALERTA, "Inicio de sesión",
+                "Se inició sesión en tu cuenta (" + cuando + ")", null,
+                "Si no fuiste tú, cambia tu contraseña.", fullName, FRASES.get(ThreadLocalRandom.current().nextInt(FRASES.size())));
     }
 
     /** Bienvenida tras verificar la cuenta: saluda por el nombre, sin la nota de seguridad. */
     @Async
     public void sendWelcome(String email, String fullName) {
-        send(email, "Bienvenido a " + appName, "¡Bienvenido, " + fullName + "!",
-                "Tu cuenta fue verificada y ya puedes empezar a usar " + appName + ".", null, null);
+        send(email, "Bienvenido a " + appName, NOTIFICACION, "¡Bienvenido, " + fullName + "!",
+                "Tu cuenta fue verificada y ya puedes empezar a usar " + appName + ".", null, null, null, null);
     }
 
     /** Un solo HTML neutro (templates/email/mensaje.html); codigo y nota son opcionales. */
-    String render(String titulo, String mensaje, String codigo, String nota) {
+    String render(String tipo, String titulo, String mensaje, String codigo, String nota, String nombre, String frase) {
         Context ctx = new Context();
         ctx.setVariable("app", appName);
+        ctx.setVariable("tipo", tipo);
+        ctx.setVariable("alerta", ALERTA.equals(tipo));
+        ctx.setVariable("nombre", nombre);
+        ctx.setVariable("frase", frase);
         ctx.setVariable("titulo", titulo);
         ctx.setVariable("mensaje", mensaje);
         ctx.setVariable("codigo", codigo);
@@ -71,14 +95,15 @@ public class OtpEmailService {
         return templateEngine.process("email/mensaje", ctx);
     }
 
-    private void send(String to, String subject, String titulo, String mensaje, String codigo, String nota) {
+    private void send(String to, String subject, String tipo, String titulo, String mensaje, String codigo, String nota,
+                      String nombre, String frase) {
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, StandardCharsets.UTF_8.name());
             helper.setFrom(fromEmail);
             helper.setTo(to);
             helper.setSubject(subject);
-            helper.setText(render(titulo, mensaje, codigo, nota), true);
+            helper.setText(render(tipo, titulo, mensaje, codigo, nota, nombre, frase), true);
             mailSender.send(message);
             log.info("Email '{}' enviado a {}", titulo, to);
         } catch (Exception e) {

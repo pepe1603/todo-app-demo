@@ -29,7 +29,7 @@ class OtpEmailServiceTest {
 
     @Test
     void conCodigo_loMuestraEnElHtml() {
-        String html = service.render("Título", "Mensaje", "AB12CD34", "Nota");
+        String html = service.render("Notificación", "Título", "Mensaje", "AB12CD34", "Nota", null, null);
         assertTrue(html.contains("AB12CD34"));
         assertTrue(html.contains("MiApp"));
         assertTrue(html.contains("Nota"));
@@ -37,20 +37,48 @@ class OtpEmailServiceTest {
 
     @Test
     void sinCodigoNiNota_noDibujaEsasFilas() {
-        String html = service.render("Aviso", "Mensaje", null, null);
+        String html = service.render("Alerta", "Aviso", "Mensaje", null, null, null, null);
         assertFalse(html.contains("letter-spacing"));
         assertFalse(html.contains("font-size:13px"));
+        assertFalse(html.contains("Hola,"));
     }
 
     @Test
     void escapaElTexto() {
-        String html = service.render("<script>x</script>", "m", null, null);
+        String html = service.render("Alerta", "<script>x</script>", "m", null, null, null, null);
         assertFalse(html.contains("<script>x"));
     }
 
     @Test
     void elNombreDelUsuarioSeEscapa() {
-        String html = service.render("¡Bienvenido, <b>Ana</b>!", "m", null, null);
+        String html = service.render("Notificación", "¡Bienvenido, <b>Ana</b>!", "m", null, null, null, null);
         assertFalse(html.contains("<b>Ana"));
+    }
+
+    @Test
+    void elTipoAparecePorNombreYAlertaTieneOtroColor() {
+        String alerta = service.render("Alerta", "t", "m", null, null, null, null);
+        String aviso = service.render("Notificación", "t", "m", null, null, null, null);
+        assertTrue(alerta.contains("Alerta") && alerta.contains("#b91c1c"));
+        assertTrue(aviso.contains("Notificación") && !aviso.contains("#b91c1c"));
+    }
+
+    @Test
+    void conNombreYFraseSaludaYLaMuestra() {
+        String html = service.render("Alerta", "Inicio de sesión", "m", null, null, "Ana", "Pequeños avances, grandes resultados.");
+        assertTrue(html.contains("Hola, Ana"));
+        assertTrue(html.contains("Pequeños avances, grandes resultados."));
+    }
+
+    @Test
+    void laPlantillaNoLlevaImagenesYLaTarjetaEsRedondeadaYCentrada() {
+        String html = service.render("Alerta", "t", "m", null, null, null, null);
+        assertFalse(html.contains("<img"));
+        assertTrue(html.contains("border-radius:16px") && html.contains("align=\"center\""));
+    }
+
+    @Test
+    void hayFrasesMotivadoras() {
+        assertTrue(OtpEmailService.FRASES.size() >= 3);
     }
 }

@@ -68,8 +68,9 @@ class AuthServiceNoticeTest {
     void loginCorrecto_avisa() {
         user.setVerified(true);
         when(encoder.matches("buena", "HASH")).thenReturn(true);
+        user.setFullName("Ana");
         service.login(login("buena"));
-        verify(mail).sendNotice(org.mockito.ArgumentMatchers.eq("ana@test.dev"), anyString(), anyString());
+        verify(mail).sendLoginNotice("ana@test.dev", "Ana");
     }
 
     @Test
@@ -78,7 +79,7 @@ class AuthServiceNoticeTest {
         when(encoder.matches("buena", "HASH")).thenReturn(true);
         assertThrows(BadCredentialsException.class, () -> service.login(login("mala")));
         assertThrows(ApiException.class, () -> service.login(login("buena")));
-        verify(mail, never()).sendNotice(anyString(), anyString(), anyString());
+        verify(mail, never()).sendLoginNotice(anyString(), anyString());
     }
 
     @Test
