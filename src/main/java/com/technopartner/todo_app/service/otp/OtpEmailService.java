@@ -12,6 +12,8 @@ import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
 import java.nio.charset.StandardCharsets;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 
 @Slf4j
 @Service
@@ -20,6 +22,8 @@ public class OtpEmailService {
 
     private final JavaMailSender mailSender;
     private final TemplateEngine templateEngine;
+
+    private static final DateTimeFormatter NOTICE_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z");
 
     @Value("${spring.mail.from:onboarding@resend.dev}")
     private String fromEmail;
@@ -39,6 +43,14 @@ public class OtpEmailService {
         send(email, "Recuperación de contraseña - " + appName, "Recuperación de contraseña",
                 "Usa este código para recuperar tu contraseña. Expira en 15 minutos.", resetToken,
                 "Si no solicitaste este código, ignora este mensaje.");
+    }
+
+    /** Aviso de seguridad (login, logout, cuenta creada) con fecha y hora; sin código. */
+    @Async
+    public void sendNotice(String email, String titulo, String mensaje) {
+        String cuando = ZonedDateTime.now().format(NOTICE_DATE);
+        send(email, titulo + " - " + appName, titulo, mensaje + " (" + cuando + ")", null,
+                "Si no fuiste tú, cambia tu contraseña.");
     }
 
     /** Un solo HTML neutro (templates/email/mensaje.html); codigo y nota son opcionales. */

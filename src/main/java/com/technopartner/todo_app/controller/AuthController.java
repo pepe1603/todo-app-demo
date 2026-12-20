@@ -2,6 +2,7 @@ package com.technopartner.todo_app.controller;
 
 import com.technopartner.todo_app.dto.*;
 import com.technopartner.todo_app.service.AuthService;
+import com.technopartner.todo_app.service.otp.OtpEmailService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import java.time.Duration;
@@ -24,6 +25,7 @@ public class AuthController {
     private final RateLimiter rateLimiter;
     private final JwtUtils jwtUtils;
     private final TokenRevocationService tokenRevocationService;
+    private final OtpEmailService otpEmailService;
     
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request, HttpServletRequest http) {
@@ -49,7 +51,11 @@ public class AuthController {
     public ResponseEntity<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             try {
-                tokenRevocationService.revoke(jwtUtils.parse(authHeader.substring(7)));
+                io.jsonwebtoken.Claims claims = jwtUtils.parse(authHeader.substring(7));
+                if (!tokenRevocationService.isRevoked(claims)) { // un token ya cerrado no repite el aviso
+                    tokenRevocationService.revoke(claims);
+                    otpEmailService.sendNotice(claims.getSubject(), "Cierre de sesión", "Se cerró la sesión de tu cuenta");
+                }
             } catch (JwtException | IllegalArgumentException ignored) {
                 // token inválido o caducado: no hay nada que revocar
             }
