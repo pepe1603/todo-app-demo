@@ -114,4 +114,15 @@ class AuthServiceEmailTest {
         org.junit.jupiter.api.Assertions.assertThrows(com.pepe1603dev.todoapp.exception.ApiException.class,
                 () -> s.register(registro("A", "nadie@test.dev", larga)));
     }
+
+    @Test
+    void dosRegistrosSimultaneos_elPerdedorRecibeLaMismaRespuestaYNoUnError500() {
+        when(users.findByEmail("ana@test.dev")).thenReturn(Optional.empty());
+        when(users.save(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("uk_users_email"));
+
+        var respuesta = service().register(registro("Ana", "ana@test.dev", "MiClave123"));
+
+        assertEquals("ana@test.dev", respuesta.getEmail());
+        verify(mail, never()).sendOtpEmail(anyString(), anyString()); // el ganador ya envió su código
+    }
 }

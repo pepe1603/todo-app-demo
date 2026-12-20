@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,7 +61,7 @@ public class AuthService {
     // Hash de relleno: comprobarlo cuando el usuario no existe iguala el tiempo de respuesta.
     private String dummyHash;
 
-    @Transactional
+    // Sin @Transactional a propósito: hay que poder capturar el choque de unicidad sin dejar la transacción rota.
     public RegisterResponse register(RegisterRequest request) {
         // Antes de mirar si el email existe: así el error y el tiempo no dependen de la cuenta.
         checkPasswordBytes(request.getPassword());
@@ -87,7 +88,12 @@ public class AuthService {
         user.setPassword(hash);
         user.setVerified(false);
 
-        userRepository.save(user);
+        try {
+            userRepository.save(user);
+        } catch (DataIntegrityViolationException e) {
+            // Otro registro del mismo email ganó la carrera: ese ya envió su código. Misma respuesta de siempre.
+            return new RegisterResponse(REGISTER_MESSAGE, request.getEmail());
+        }
 
         String otp = otpService.generateOtp(user.getEmail());
         otpEmailService.sendOtpEmail(user.getEmail(), otp);
