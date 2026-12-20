@@ -101,7 +101,7 @@ public class AuthService {
         userRepository.save(user);
 
         String token = jwtUtils.generateToken(user.getEmail());
-        otpEmailService.sendNotice(user.getEmail(), "Cuenta creada", "Tu cuenta fue verificada y creada");
+        otpEmailService.sendWelcome(user.getEmail(), user.getFullName());
 
         return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getFullName());
     }

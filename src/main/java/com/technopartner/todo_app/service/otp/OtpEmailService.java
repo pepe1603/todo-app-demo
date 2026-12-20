@@ -53,6 +53,13 @@ public class OtpEmailService {
                 "Si no fuiste tú, cambia tu contraseña.");
     }
 
+    /** Bienvenida tras verificar la cuenta: saluda por el nombre, sin la nota de seguridad. */
+    @Async
+    public void sendWelcome(String email, String fullName) {
+        send(email, "Bienvenido a " + appName, "¡Bienvenido, " + fullName + "!",
+                "Tu cuenta fue verificada y ya puedes empezar a usar " + appName + ".", null, null);
+    }
+
     /** Un solo HTML neutro (templates/email/mensaje.html); codigo y nota son opcionales. */
     String render(String titulo, String mensaje, String codigo, String nota) {
         Context ctx = new Context();

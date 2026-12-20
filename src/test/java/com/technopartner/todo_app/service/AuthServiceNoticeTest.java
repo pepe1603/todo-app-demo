@@ -84,9 +84,10 @@ class AuthServiceNoticeTest {
     @Test
     void cuentaVerificada_avisa() {
         user.setVerified(false);
+        user.setFullName("Ana");
         when(otp.validateOtp("ana@test.dev", "123456")).thenReturn(true);
         service.verifyOtp(verifyReq());
-        verify(mail).sendNotice(org.mockito.ArgumentMatchers.eq("ana@test.dev"), anyString(), anyString());
+        verify(mail).sendWelcome("ana@test.dev", "Ana");
     }
 
     @Test
@@ -94,6 +95,6 @@ class AuthServiceNoticeTest {
         user.setVerified(false);
         when(otp.validateOtp("ana@test.dev", "123456")).thenReturn(false);
         assertThrows(ApiException.class, () -> service.verifyOtp(verifyReq()));
-        verify(mail, never()).sendNotice(anyString(), anyString(), anyString());
+        verify(mail, never()).sendWelcome(anyString(), anyString());
     }
 }

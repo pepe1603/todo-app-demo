@@ -47,4 +47,10 @@ class OtpEmailServiceTest {
         String html = service.render("<script>x</script>", "m", null, null);
         assertFalse(html.contains("<script>x"));
     }
+
+    @Test
+    void elNombreDelUsuarioSeEscapa() {
+        String html = service.render("¡Bienvenido, <b>Ana</b>!", "m", null, null);
+        assertFalse(html.contains("<b>Ana"));
+    }
 }
