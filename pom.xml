@@ -8,7 +8,7 @@
 		<version>4.0.5</version>
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
-	<groupId>com.technopartner</groupId>
+	<groupId>com.pepe1603dev</groupId>
 	<artifactId>todo-app</artifactId>
 	<version>1.0.0</version>
 	<name/>
