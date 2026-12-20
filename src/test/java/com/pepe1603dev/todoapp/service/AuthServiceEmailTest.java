@@ -47,34 +47,71 @@ class AuthServiceEmailTest {
         }
     }
 
-    @Test
-    void unEmailConRegistroPendienteQuedaReservado_noSeCreaNiSePisaLaCuenta() {
-        UserRepository users = mock(UserRepository.class);
-        OtpService otp = mock(OtpService.class);
-        OtpEmailService mail = mock(OtpEmailService.class);
-        @SuppressWarnings("unchecked")
-        AuthService service = new AuthService(users, mock(PasswordEncoder.class), mock(JwtUtils.class), otp, mail,
+    private final UserRepository users = mock(UserRepository.class);
+    private final PasswordEncoder encoder = mock(PasswordEncoder.class);
+    private final OtpService otp = mock(OtpService.class);
+    private final OtpEmailService mail = mock(OtpEmailService.class);
+
+    @SuppressWarnings("unchecked")
+    private AuthService service() {
+        when(encoder.encode(anyString())).thenReturn("HASH-NUEVO");
+        return new AuthService(users, encoder, mock(JwtUtils.class), otp, mail,
                 mock(RedisTemplate.class), mock(TokenRevocationService.class));
+    }
 
-        User pending = new User();
-        pending.setEmail("ana@test.dev");
-        pending.setFullName("Ana");
-        pending.setPassword("HASH-ORIGINAL");
-        pending.setVerified(false);
-        when(users.findByEmail("ana@test.dev")).thenReturn(Optional.of(pending));
-        when(otp.canRequestOtp("ana@test.dev")).thenReturn(true);
-        when(otp.generateOtp("ana@test.dev")).thenReturn("123456");
+    private RegisterRequest registro(String nombre, String email, String pw) {
+        RegisterRequest r = new RegisterRequest();
+        r.setFullName(nombre);
+        r.setEmail(email);
+        r.setPassword(pw);
+        return r;
+    }
 
-        RegisterRequest intruso = new RegisterRequest();
-        intruso.setFullName("Otro");
-        intruso.setEmail("ANA@test.dev");
-        intruso.setPassword("OtraClave123");
-        service.register(intruso);
+    private User cuenta(boolean verificada) {
+        User u = new User();
+        u.setEmail("ana@test.dev");
+        u.setFullName("Intruso");
+        u.setPassword("HASH-DEL-INTRUSO");
+        u.setVerified(verificada);
+        when(users.findByEmail("ana@test.dev")).thenReturn(Optional.of(u));
+        return u;
+    }
 
+    @Test
+    void registroPendiente_elUltimoRegistroSustituyeLaContrasenaYElCodigoAnteriorDejaDeValer() {
+        User pendiente = cuenta(false);
+        when(otp.generateOtp("ana@test.dev")).thenReturn("654321");
+
+        service().register(registro("Ana", "ANA@test.dev", "MiClave123"));
+
+        assertEquals("Ana", pendiente.getFullName());
+        assertEquals("HASH-NUEVO", pendiente.getPassword());
+        verify(users).save(pendiente);                       // la misma cuenta: no se crea otra
+        verify(otp).generateOtp("ana@test.dev");             // código nuevo: sustituye al anterior
+        verify(mail).sendOtpEmail("ana@test.dev", "654321");
+    }
+
+    @Test
+    void cuentaVerificada_noSeTocaYLaRespuestaEsLaMisma() {
+        User verificada = cuenta(true);
+
+        service().register(registro("Otro", "ana@test.dev", "OtraClave123"));
+
+        assertEquals("Intruso", verificada.getFullName());
+        assertEquals("HASH-DEL-INTRUSO", verificada.getPassword());
         verify(users, never()).save(any());
-        assertEquals("Ana", pending.getFullName());
-        assertEquals("HASH-ORIGINAL", pending.getPassword());
-        verify(mail).sendOtpEmail("ana@test.dev", "123456");
-        verify(mail, never()).sendWelcome(anyString(), anyString());
+        verify(mail, never()).sendOtpEmail(anyString(), anyString());
+    }
+
+    @Test
+    void laContrasenaDemasiadoLargaFallaIgualExistaONoLaCuenta() {
+        cuenta(true);
+        AuthService s = service();
+        String larga = "x".repeat(73);
+
+        org.junit.jupiter.api.Assertions.assertThrows(com.pepe1603dev.todoapp.exception.ApiException.class,
+                () -> s.register(registro("A", "ana@test.dev", larga)));
+        org.junit.jupiter.api.Assertions.assertThrows(com.pepe1603dev.todoapp.exception.ApiException.class,
+                () -> s.register(registro("A", "nadie@test.dev", larga)));
     }
 }

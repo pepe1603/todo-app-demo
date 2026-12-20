@@ -30,6 +30,8 @@ public class AuthController {
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request, HttpServletRequest http) {
         rateLimiter.hit("register:" + http.getRemoteAddr(), 5, Duration.ofHours(1));
+        // Por email (exista o no): cada registro pendiente reenvía un código, esto frena el spam y los pisotones.
+        rateLimiter.hit("register-email:" + request.getEmail(), 3, Duration.ofHours(1));
         return ResponseEntity.ok(authService.register(request));
     }
     

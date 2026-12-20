@@ -62,21 +62,29 @@ public class AuthService {
 
     @Transactional
     public RegisterResponse register(RegisterRequest request) {
+        // Antes de mirar si el email existe: así el error y el tiempo no dependen de la cuenta.
+        checkPasswordBytes(request.getPassword());
+        String hash = passwordEncoder.encode(request.getPassword());
         User existing = userRepository.findByEmail(request.getEmail()).orElse(null);
 
-        // Misma respuesta exista o no el email, para no revelar quién está registrado.
         if (existing != null) {
-            if (!existing.isVerified() && otpService.canRequestOtp(request.getEmail())) {
+            // Cuenta verificada: misma respuesta que si fuera nueva, sin tocar nada (no se revela quién está registrado).
+            // Cuenta pendiente: el último registro manda. Así la persona que controla el correo (la única que
+            // recibe el código) fija la contraseña, y quien registró antes ese email sin ser su dueño no se
+            // queda con ella. El código nuevo reemplaza al anterior (no se puede combinar con la contraseña vieja).
+            if (!existing.isVerified()) {
+                existing.setFullName(request.getFullName());
+                existing.setPassword(hash);
+                userRepository.save(existing);
                 otpEmailService.sendOtpEmail(request.getEmail(), otpService.generateOtp(request.getEmail()));
             }
             return new RegisterResponse(REGISTER_MESSAGE, request.getEmail());
         }
 
-        checkPasswordBytes(request.getPassword());
         User user = new User();
         user.setFullName(request.getFullName());
         user.setEmail(request.getEmail());
-        user.setPassword(passwordEncoder.encode(request.getPassword()));
+        user.setPassword(hash);
         user.setVerified(false);
 
         userRepository.save(user);
