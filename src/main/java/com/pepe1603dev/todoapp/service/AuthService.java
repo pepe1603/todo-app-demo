@@ -66,8 +66,8 @@ public class AuthService {
 
         // Misma respuesta exista o no el email, para no revelar quién está registrado.
         if (existing != null) {
-            if (!existing.isVerified() && otpService.canRequestOtp(existing.getEmail())) {
-                otpEmailService.sendOtpEmail(existing.getEmail(), otpService.generateOtp(existing.getEmail()));
+            if (!existing.isVerified() && otpService.canRequestOtp(request.getEmail())) {
+                otpEmailService.sendOtpEmail(request.getEmail(), otpService.generateOtp(request.getEmail()));
             }
             return new RegisterResponse(REGISTER_MESSAGE, request.getEmail());
         }

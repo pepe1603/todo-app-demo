@@ -14,4 +14,9 @@ public class VerifyOtpRequest {
     @NotBlank(message = "El código OTP es requerido")
     @Size(min = 6, max = 6, message = "El código debe tener 6 dígitos")
     private String otp;
+
+    /** Se guarda normalizado (sin espacios, en minúsculas): el email identifica a una sola cuenta. */
+    public void setEmail(String email) {
+        this.email = email == null ? null : email.trim().toLowerCase(java.util.Locale.ROOT);
+    }
 }

@@ -10,4 +10,9 @@ public class LoginRequest {
     
     @NotBlank(message = "La contraseña es requerida")
     private String password;
+
+    /** Se guarda normalizado (sin espacios, en minúsculas): el email identifica a una sola cuenta. */
+    public void setEmail(String email) {
+        this.email = email == null ? null : email.trim().toLowerCase(java.util.Locale.ROOT);
+    }
 }
