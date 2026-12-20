@@ -28,7 +28,7 @@ public class OtpEmailService {
     @Value("${spring.mail.from:onboarding@resend.dev}")
     private String fromEmail;
 
-    @Value("${app.name:TechnoPartner}")
+    @Value("${app.name:Todo App}")
     private String appName;
 
     @Async

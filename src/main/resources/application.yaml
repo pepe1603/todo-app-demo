@@ -47,6 +47,8 @@ server:
   forward-headers-strategy: framework
 
 app:
+  # Nombre visible: correos y Swagger.
+  name: ${APP_NAME:Todo App}
   jwt:
     secret: ${JWT_SECRET}
     expiration: ${JWT_ACCESS_TOKEN_EXPIRATION:900000}

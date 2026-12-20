@@ -52,6 +52,7 @@ services:
       REDIS_USER: ""
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       REDIS_SSL_ENABLED: "false"
+      APP_NAME: ${APP_NAME:-Todo App}
       # Swagger apagado en produccion; para activarlo pon SPRINGDOC_ENABLED=true en .env.
       SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
     ports:

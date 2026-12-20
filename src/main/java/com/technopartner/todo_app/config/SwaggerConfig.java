@@ -5,6 +5,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -12,10 +13,10 @@ import org.springframework.context.annotation.Configuration;
 public class SwaggerConfig {
     
     @Bean
-    public OpenAPI openAPI() {
+    public OpenAPI openAPI(@Value("${app.name:Todo App}") String appName) {
         return new OpenAPI()
                 .info(new Info()
-                        .title("TechnoPartner To-Do API")
+                        .title(appName + " API")
                         .description("API para aplicación de gestión de tareas")
                         .version("1.0.0"))
                 .addSecurityItem(new SecurityRequirement().addList("Bearer Authentication"))
